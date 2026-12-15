@@ -24,6 +24,8 @@ The Simplifier MCP Server allows to interact with a Simplifier instance to:
 - **Execute Business Object Functions**: Run JavaScript functions with parameters and retrieve results
 - **Execute Connector Calls**: Call external systems via Simplifier Connector
 - **Access platform resources**: Browse connectors, business objects, and system information
+- **Use every other Simplifier API** via the instance's UTCP manifest: transports, users, roles,
+  groups, projects, applications, workflows, jobs, monitoring, templates and more (see [UTCP layer](#utcp-layer-all-simplifier-apis))
 
 ### Supported Connector types
 
@@ -67,8 +69,61 @@ and don't have to renew it daily. All examples below use `SIMPLIFIER_APITOKEN`.
 Alternatively you can use one of these environment variables instead:
 - `SIMPLIFIER_TOKEN`: your current SimplifierToken. It changes with every login to Simplifier (see [After a new login to Simplifier](#after-a-new-login-to-simplifier)).
 - `SIMPLIFIER_CREDENTIALS_FILE`: path to a JSON file with `user` and `pass`, used to log in to Simplifier on startup.
+- `SIMPLIFIER_USERNAME` + `SIMPLIFIER_PASSWORD`: sent directly as HTTP Basic Auth (local Simplifier accounts only).
 
-Only one of `SIMPLIFIER_APITOKEN`, `SIMPLIFIER_TOKEN` and `SIMPLIFIER_CREDENTIALS_FILE` may be set.
+Only one of `SIMPLIFIER_APITOKEN`, `SIMPLIFIER_TOKEN`, `SIMPLIFIER_CREDENTIALS_FILE` and `SIMPLIFIER_USERNAME`/`SIMPLIFIER_PASSWORD` may be set.
+
+`SIMPLIFIER_BASE_URL` is the origin of the instance, e.g. `https://myinstance.simplifier.io` (without `/api`).
+
+### UTCP layer (all Simplifier APIs)
+
+Every Simplifier instance publishes a [UTCP](https://www.utcp.io) manifest at `/.well-known/utcp` that
+describes all of its REST endpoints (about 290 tools). In addition to the hand-written tools above, the
+server uses this manifest to give access to everything else, with the same authentication.
+
+`SIMPLIFIER_UTCP_MODE` controls how it is exposed:
+
+| Mode | Tools added | Use when |
+|---|---|---|
+| `meta` (default) | `utcp-search`, `utcp-describe`, `utcp-call` (~3 KB of tool definitions) | Normal use: the agent searches for an endpoint and calls it |
+| `all` | one tool per manifest entry, named `utcp-<name>` (~320 KB, ~80k tokens) | Clients that handle large tool lists well (or with tag filters) |
+| `off` | none | Only the hand-written tools |
+
+Manifest entries already covered by a hand-written tool (e.g. `connector_list` → `connector-list`) are
+skipped in `all` mode, and `utcp-search` points to the hand-written tool instead.
+
+**Write guard:** UTCP calls that change data (POST/PUT/PATCH/DELETE, including executing business objects,
+connectors and workflows) are only executed with `confirm: true`. Without it, the planned request is
+returned for review (credentials masked). The hand-written tools are not affected.
+
+| Variable | Default | Description |
+|---|---|---|
+| `SIMPLIFIER_UTCP_MODE` | `meta` | `meta`, `all` or `off` |
+| `SIMPLIFIER_UTCP_ALLOW_WRITES` | `false` | Execute UTCP write calls without `confirm` |
+| `SIMPLIFIER_UTCP_READONLY` | `false` | Reject UTCP write calls (`all`: don't register them) |
+| `SIMPLIFIER_UTCP_TAGS` | | Only manifest tools with any of these tags, e.g. `transport,users` |
+| `SIMPLIFIER_UTCP_EXCLUDE_TAGS` | | Drop manifest tools with any of these tags, e.g. `business-agent,ai-app` |
+| `SIMPLIFIER_UTCP_EXCLUDE` | | Drop manifest tools by name |
+| `SIMPLIFIER_UTCP_REFRESH` | `false` | Download the manifest from the instance on startup (falls back to the cached copy) |
+| `SIMPLIFIER_UTCP_MANIFEST_PATH` | bundled `manifest/utcp.json` | Use another manifest file |
+| `SIMPLIFIER_DOWNLOAD_DIR` | `simplifier-downloads` | Where binary downloads (e.g. transport ZIPs) and truncated responses are saved |
+| `SIMPLIFIER_FILE_ROOTS` | working dir + download dir | Directories upload tools may read local files from |
+| `SIMPLIFIER_UTCP_MAX_RESPONSE_BYTES` | `100000` | Larger responses are truncated (full copy saved to disk) |
+
+To update the bundled manifest: `SIMPLIFIER_BASE_URL=https://<instance> pnpm run utcp:refresh`.
+
+### Streamable HTTP transport
+
+By default the server speaks MCP over stdio. To serve it over HTTP instead (e.g. in a container):
+
+```
+MCP_TRANSPORT=http MCP_HTTP_HOST=0.0.0.0 MCP_HTTP_PORT=3000 MCP_HTTP_AUTH_TOKEN=<random secret> npx @simplifierag/simplifier-mcp@latest
+```
+
+* `POST /mcp`: Streamable HTTP endpoint (stateless; `MCP_HTTP_STATEFUL=true` keeps sessions)
+* `GET /healthz`: health check
+* Clients must send `Authorization: Bearer <MCP_HTTP_AUTH_TOKEN>`. **Always set it when listening on a
+  non-local address**: everyone who can reach the endpoint acts with the configured Simplifier credentials.
 
 ### Add the MCP to claude code ...
 

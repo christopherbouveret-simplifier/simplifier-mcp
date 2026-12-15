@@ -1,4 +1,5 @@
 import {StdioServerTransport} from '@modelcontextprotocol/sdk/server/stdio.js';
+import type {Transport} from '@modelcontextprotocol/sdk/shared/transport.js';
 import {SimplifierClient} from "./client/simplifier-client.js";
 import {registerTools} from "./tools/index.js";
 import {McpServer} from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -8,7 +9,7 @@ import {registerPrompts} from "./prompts/index.js";
 export class SimplifierMCPServer {
   private server: McpServer;
 
-  constructor() {
+  constructor(simplifier: SimplifierClient = new SimplifierClient()) {
     this.server = new McpServer(
       {
         name: 'simplifier-mcp',
@@ -42,7 +43,6 @@ do not guess or try to find the available methods via debugging.
       }
     );
 
-    const simplifier = new SimplifierClient();
     this.setupHandlers(this.server, simplifier);
   }
 
@@ -55,6 +55,15 @@ do not guess or try to find the available methods via debugging.
   public async run(): Promise<void> {
     const transport = new StdioServerTransport();
     await this.server.connect(transport);
+  }
+
+  /** Connect to an arbitrary transport (used by the Streamable HTTP transport). */
+  public async connect(transport: Transport): Promise<void> {
+    await this.server.connect(transport);
+  }
+
+  public async close(): Promise<void> {
+    await this.server.close();
   }
 
   public getServer(): McpServer {

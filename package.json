@@ -1,7 +1,7 @@
 {
   "name": "@simplifierag/simplifier-mcp",
   "version": "0.11.5",
-  "description": "MCP Server for Simplifier Low Code Platform - enables creation of Connectors and BusinessObjects",
+  "description": "MCP Server for Simplifier Low Code Platform - enables creation of Connectors and BusinessObjects, plus generic access to all Simplifier APIs via UTCP",
   "main": "dist/index.js",
   "type": "module",
   "repository": {
@@ -23,7 +23,9 @@
     "inspect:debug": "pnpx @modelcontextprotocol/inspector -- pnpm exec -- tsx --inspect src/index.ts",
     "start": "node dist/index.js",
     "lint": "eslint src --ext .ts",
-    "lint:fix": "eslint src --ext .ts --fix"
+    "lint:fix": "eslint src --ext .ts --fix",
+    "utcp:refresh": "node scripts/fetch-utcp-manifest.js",
+    "start:http": "MCP_TRANSPORT=http node dist/index.js"
   },
   "keywords": [
     "mcp",

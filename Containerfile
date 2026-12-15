@@ -38,6 +38,9 @@ RUN pnpm install --frozen-lockfile --prod && \
 # Copy built artifacts from builder stage
 COPY --from=builder /app/dist ./dist
 
+# Bundled UTCP manifest (generic access to all Simplifier endpoints)
+COPY --from=builder /app/manifest ./manifest
+
 # Set environment variables defaults
 # 172.17.0.1 is localhost from docker, for debugging with a local Simplifier
 ENV SIMPLIFIER_BASE_URL=http://172.17.0.1:8080
@@ -47,8 +50,9 @@ ENV RUNNING_IN_DOCKER=true
 # Run as non-root user for security
 USER node
 
-# Expose the standard MCP server port (though MCP typically uses stdio)
-# This is mostly for documentation purposes
+# MCP over stdio by default. Set MCP_TRANSPORT=http and MCP_HTTP_HOST=0.0.0.0 to serve
+# Streamable HTTP on port 3000 (/mcp, /healthz); set MCP_HTTP_AUTH_TOKEN in that case.
+ENV SIMPLIFIER_DOWNLOAD_DIR=/tmp/simplifier-downloads
 EXPOSE 3000
 
 LABEL io.modelcontextprotocol.server.name="io.github.simplifier-ag/simplifier-mcp"

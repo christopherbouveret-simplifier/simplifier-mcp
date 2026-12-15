@@ -13,9 +13,11 @@
  */
 
 import { SimplifierMCPServer } from './server.js';
-import { DisplayConfig, getConfig } from './config.js';
+import { config as fullConfig, DisplayConfig, getConfig } from './config.js';
 import { SimplifierClient } from './client/simplifier-client.js';
 import { startErrorServer } from './error-server.js';
+import { initUtcp } from './utcp/tools.js';
+import { startHttpTransport } from './http-transport.js';
 
 async function checkConnection(config: DisplayConfig) {
     // Check connection to Simplifier before starting the MCP server
@@ -87,9 +89,21 @@ async function main() {
       }
     }
 
+    // Load the UTCP manifest (generic access to all Simplifier endpoints) before registering tools
+    try {
+      const utcp = await initUtcp(fullConfig);
+      if (utcp) console.error(`UTCP layer: ${utcp.tools.size} manifest tools (mode ${fullConfig.utcp.mode})`);
+    } catch (error) {
+      console.error('UTCP layer disabled, manifest could not be loaded:', (error as Error).message);
+    }
+
     // Connection successful, start the MCP server
-    const server = new SimplifierMCPServer();
-    await server.run();
+    if (fullConfig.transport === 'http') {
+      await startHttpTransport(fullConfig.http);
+    } else {
+      const server = new SimplifierMCPServer();
+      await server.run();
+    }
   } catch (error) {
     console.error('Failed to start Simplifier MCP Server:', error);
     process.exit(1);

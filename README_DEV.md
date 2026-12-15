@@ -56,7 +56,14 @@ in the form of
 { "user":  "fritz", "pass":  "*****" }
 ```
 
-**Note**: Either *SIMPLIFIER_TOKEN* or *SIMPLIFIER_CREDENTIALS_FILE* must be set. But not both at once.
+**SIMPLIFIER_APITOKEN** - Personal access token, sent as `ApiToken` header.
+
+**SIMPLIFIER_USERNAME** / **SIMPLIFIER_PASSWORD** - Sent directly as HTTP Basic Auth (local accounts only).
+
+**Note**: Exactly one of *SIMPLIFIER_TOKEN*, *SIMPLIFIER_APITOKEN*, *SIMPLIFIER_CREDENTIALS_FILE* or
+*SIMPLIFIER_USERNAME*/*SIMPLIFIER_PASSWORD* must be set.
+
+**SIMPLIFIER_UTCP_*** / **MCP_TRANSPORT** / **MCP_HTTP_*** - UTCP layer and HTTP transport, see README.md.
 
 **HTTP_REQUEST_LOG_FILE** -
 
@@ -95,6 +102,13 @@ simplifier-mcp/
 ### `/src/client`
 - **`simplifier-client.ts`**: REST API client for communicating with Simplifier platform
 - **`types.ts`**: TypeScript type definitions for Simplifier entities (Connectors, BusinessObjects)
+
+### `/src/utcp`
+Generic access to all endpoints of the instance's UTCP manifest (`manifest/utcp.json`, refreshed with
+`pnpm run utcp:refresh`): manifest loading/filtering (`manifest.ts`), request building and execution through
+`SimplifierClient.rawRequest()` (`executor.ts`), write guard (`guard.ts`), JSON Schema to zod (`schema.ts`),
+tool registration (`tools.ts`) and the list of manifest tools covered by native tools (`duplicates.ts`).
+When adding a native tool for an endpoint that is in the manifest, add it to `duplicates.ts`.
 
 ### `/src/tools`, `/src/resources`, `/src/prompts`
 The actual implementation of MCP capabilities

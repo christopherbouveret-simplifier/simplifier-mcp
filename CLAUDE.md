@@ -16,6 +16,7 @@ Exactly one of the following environment variables must be set:
 - `SIMPLIFIER_TOKEN`: **SimplifierToken** with session-like behavior, needs daily refresh (depending on token settings of Simplifier); sent as `SimplifierToken` header
 - `SIMPLIFIER_CREDENTIALS_FILE`: JSON file with user/pass, used to obtain a SimplifierToken via `genToken`; sent as `SimplifierToken` header
 - `SIMPLIFIER_APITOKEN`: personal access token (PAT); sent as `ApiToken` header, no login performed
+- `SIMPLIFIER_USERNAME` + `SIMPLIFIER_PASSWORD`: sent as HTTP Basic Auth, no login performed
 
 ### Configuration
 - Base URL of Simplifiers REST API configured via `SIMPLIFIER_BASE_URL` environment variable
@@ -48,6 +49,15 @@ Exactly one of the following environment variables must be set:
 - **businessobject-update**: Create or update Business Objects
 - **businessobject-function-update**: Create or update Business Object functions
 - **businessobject-function-test**: Execute and test Business Object functions
+
+### ✅ UTCP layer (`src/utcp/`)
+- Loads the instance's UTCP manifest (bundled `manifest/utcp.json`) and exposes all endpoints
+- `SIMPLIFIER_UTCP_MODE=meta` (default): `utcp-search`, `utcp-describe`, `utcp-call`; `all`: one `utcp-*` tool per entry
+- Requests go through `SimplifierClient.rawRequest()` (shared auth, request log, redaction)
+- Write calls need `confirm: true`; manifest entries covered by native tools are listed in `src/utcp/duplicates.ts`
+
+### ✅ Transports
+- stdio (default) and Streamable HTTP (`MCP_TRANSPORT=http`, `src/http-transport.ts`)
 
 ## Next Development Steps
 

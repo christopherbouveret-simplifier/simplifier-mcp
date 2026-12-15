@@ -20,6 +20,8 @@ describe('Configuration', () => {
     process.env.SIMPLIFIER_TOKEN = 'test-token';
     delete process.env.SIMPLIFIER_APITOKEN;
     delete process.env.SIMPLIFIER_CREDENTIALS_FILE;
+    delete process.env.SIMPLIFIER_USERNAME;
+    delete process.env.SIMPLIFIER_PASSWORD;
   });
 
   afterAll(() => {
@@ -66,7 +68,7 @@ describe('Configuration', () => {
       delete process.env.SIMPLIFIER_CREDENTIALS_FILE;
 
       expect(() => validateConfig()).toThrow(
-        'Either variable SIMPLIFIER_TOKEN with an actual token, SIMPLIFIER_APITOKEN with a personal access token or SIMPLIFIER_CREDENTIALS_FILE pointing to a valid credentials file must be set!'
+        'Either variable SIMPLIFIER_TOKEN with an actual token, SIMPLIFIER_APITOKEN with a personal access token, SIMPLIFIER_CREDENTIALS_FILE pointing to a valid credentials file or SIMPLIFIER_USERNAME and SIMPLIFIER_PASSWORD must be set!'
       );
     });
 
@@ -98,7 +100,7 @@ describe('Configuration', () => {
       process.env.SIMPLIFIER_CREDENTIALS_FILE = '/path/to/credentials.json';
 
       expect(() => validateConfig()).toThrow(
-        'Only one of SIMPLIFIER_TOKEN, SIMPLIFIER_APITOKEN and SIMPLIFIER_CREDENTIALS_FILE may be set. Please use only one authentication method.'
+        'Only one of SIMPLIFIER_TOKEN, SIMPLIFIER_APITOKEN, SIMPLIFIER_CREDENTIALS_FILE and SIMPLIFIER_USERNAME/SIMPLIFIER_PASSWORD may be set. Please use only one authentication method.'
       );
     });
 
@@ -120,7 +122,7 @@ describe('Configuration', () => {
       process.env.SIMPLIFIER_APITOKEN = 'test-pat';
 
       expect(() => validateConfig()).toThrow(
-        'Only one of SIMPLIFIER_TOKEN, SIMPLIFIER_APITOKEN and SIMPLIFIER_CREDENTIALS_FILE may be set. Please use only one authentication method.'
+        'Only one of SIMPLIFIER_TOKEN, SIMPLIFIER_APITOKEN, SIMPLIFIER_CREDENTIALS_FILE and SIMPLIFIER_USERNAME/SIMPLIFIER_PASSWORD may be set. Please use only one authentication method.'
       );
     });
 
@@ -131,9 +133,73 @@ describe('Configuration', () => {
       process.env.SIMPLIFIER_CREDENTIALS_FILE = '/path/to/credentials.json';
 
       expect(() => validateConfig()).toThrow(
-        'Only one of SIMPLIFIER_TOKEN, SIMPLIFIER_APITOKEN and SIMPLIFIER_CREDENTIALS_FILE may be set. Please use only one authentication method.'
+        'Only one of SIMPLIFIER_TOKEN, SIMPLIFIER_APITOKEN, SIMPLIFIER_CREDENTIALS_FILE and SIMPLIFIER_USERNAME/SIMPLIFIER_PASSWORD may be set. Please use only one authentication method.'
       );
     });
 
+    it('should accept SIMPLIFIER_USERNAME and SIMPLIFIER_PASSWORD', () => {
+      process.env.SIMPLIFIER_BASE_URL = 'http://localhost:8080';
+      delete process.env.SIMPLIFIER_TOKEN;
+      process.env.SIMPLIFIER_USERNAME = 'user';
+      process.env.SIMPLIFIER_PASSWORD = 'secret';
+
+      const config = validateConfig();
+
+      expect(config.username).toBe('user');
+      expect(config.password).toBe('secret');
+      expect(config.simplifierToken).toBeUndefined();
+    });
+
+    it('should require SIMPLIFIER_USERNAME and SIMPLIFIER_PASSWORD together', () => {
+      process.env.SIMPLIFIER_BASE_URL = 'http://localhost:8080';
+      delete process.env.SIMPLIFIER_TOKEN;
+      process.env.SIMPLIFIER_USERNAME = 'user';
+
+      expect(() => validateConfig()).toThrow('SIMPLIFIER_USERNAME and SIMPLIFIER_PASSWORD must be set together.');
+    });
+
+    it('should reject username/password combined with another auth method', () => {
+      process.env.SIMPLIFIER_BASE_URL = 'http://localhost:8080';
+      process.env.SIMPLIFIER_TOKEN = 'test-token-123';
+      process.env.SIMPLIFIER_USERNAME = 'user';
+      process.env.SIMPLIFIER_PASSWORD = 'secret';
+
+      expect(() => validateConfig()).toThrow(/Only one of/);
+    });
+  });
+
+  describe('UTCP and transport settings', () => {
+    beforeEach(() => {
+      process.env.SIMPLIFIER_BASE_URL = 'http://localhost:8080';
+    });
+
+    it('defaults to utcp mode meta, stdio transport and write guard enabled', () => {
+      delete process.env.SIMPLIFIER_UTCP_MODE;
+      delete process.env.MCP_TRANSPORT;
+      delete process.env.SIMPLIFIER_UTCP_ALLOW_WRITES;
+      const config = validateConfig();
+      expect(config.utcp.mode).toBe('meta');
+      expect(config.utcp.allowWrites).toBe(false);
+      expect(config.transport).toBe('stdio');
+      expect(config.http.host).toBe('127.0.0.1');
+    });
+
+    it('parses utcp lists and flags', () => {
+      process.env.SIMPLIFIER_UTCP_MODE = 'all';
+      process.env.SIMPLIFIER_UTCP_TAGS = 'transport, users';
+      process.env.SIMPLIFIER_UTCP_READONLY = 'true';
+      const config = validateConfig();
+      expect(config.utcp.mode).toBe('all');
+      expect(config.utcp.includeTags).toEqual(['transport', 'users']);
+      expect(config.utcp.readOnly).toBe(true);
+    });
+
+    it('rejects invalid utcp mode and transport', () => {
+      process.env.SIMPLIFIER_UTCP_MODE = 'everything';
+      expect(() => validateConfig()).toThrow(/SIMPLIFIER_UTCP_MODE/);
+      process.env.SIMPLIFIER_UTCP_MODE = 'meta';
+      process.env.MCP_TRANSPORT = 'sse';
+      expect(() => validateConfig()).toThrow(/MCP_TRANSPORT/);
+    });
   });
 });
