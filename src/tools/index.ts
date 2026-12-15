@@ -15,12 +15,12 @@ import { registerServerEnvironmentReadTools } from "./server-environment-read-to
 import { registerDocumentationTools } from "./documentation-tools.js";
 import { registerConnectorWizardTools } from "./connector-wizard-tools.js";
 import { registerAiAppTools } from "./ai-app-tools.js";
-import { registerUtcpTools } from "../utcp/tools.js";
+import { registerUtcpTools, type UtcpState } from "../utcp/tools.js";
 
 /**
  * Register Tools for Simplifier Low Code Platform integration
  */
-export function registerTools(server: McpServer, simplifier: SimplifierClient) {
+export function registerTools(server: McpServer, simplifier: SimplifierClient, utcpState?: UtcpState) {
   // Existing write/execute tools
   registerServerBusinessObjectTools(server, simplifier)
   registerServerDatatypeTools(server, simplifier)
@@ -46,6 +46,6 @@ export function registerTools(server: McpServer, simplifier: SimplifierClient) {
   registerConnectorWizardTools(server, simplifier)
 
   // Generic access to all endpoints of the instance's UTCP manifest (SIMPLIFIER_UTCP_MODE)
-  registerUtcpTools(server, simplifier)
+  registerUtcpTools(server, simplifier, undefined, utcpState)
 }
 

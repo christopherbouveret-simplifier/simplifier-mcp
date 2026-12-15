@@ -154,14 +154,19 @@ MCP_TRANSPORT=http MCP_HTTP_HOST=0.0.0.0 MCP_HTTP_PORT=3000 ... npx @simplifiera
 With `MCP_AUTH=oauth` the server is an OAuth 2.1 authorization server for MCP clients
 (authorization server and protected resource metadata, dynamic client registration, PKCE, refresh token rotation, revocation).
 Clients like Claude (claude.ai and Claude Code), OpenCode, Cursor or VS Code only need the URL `https://<host>/mcp`;
-they register themselves and open a sign-in page where the user logs in to **the configured Simplifier instance**:
+they register themselves and open a sign-in page where the user chooses a **Simplifier instance** (pre-filled with
+`SIMPLIFIER_BASE_URL`, restricted to `MCP_OAUTH_ALLOWED_INSTANCES`) and logs in:
 
 * **Personal access token**: works for every user type, including single sign-on users (recommended)
 * **Username & password**: local accounts; exchanged for a Simplifier token, the password is not stored
 * **Simplifier token**: from the Simplifier UI (Alt+Shift+T); expires with the Simplifier session
 
-All tool calls then run with that user's permissions. MCP clients only receive opaque tokens; the Simplifier
-credential stays on the server. All OAuth state is kept in memory: after a restart clients register again and users sign in again.
+All tool calls then run with that user's permissions **on the chosen instance**, including the UTCP layer, which
+loads that instance's own manifest (`/.well-known/utcp`, cached in memory; falls back to the default manifest).
+MCP clients only receive opaque tokens; the Simplifier credential stays on the server.
+
+Before any credentials are sent, a chosen instance must be on the allowlist, use https on the default port, resolve
+only to public IP addresses (no internal hosts) and answer like a Simplifier instance (`/client/2.0/version`). All OAuth state is kept in memory: after a restart clients register again and users sign in again.
 
 ```
 SIMPLIFIER_BASE_URL=https://myinstance.simplifier.io
@@ -180,6 +185,7 @@ No `SIMPLIFIER_APITOKEN`/`SIMPLIFIER_TOKEN`/... is needed in this mode.
 | `MCP_PUBLIC_URL` | | Public origin of the server (https; http only for localhost). Required for `oauth` |
 | `MCP_TRUST_PROXY` | `false` | Trust `X-Forwarded-*` headers (client IPs for rate limiting) |
 | `MCP_OAUTH_LOGIN_METHODS` | `apitoken,password,token` | Sign-in options offered on the login page |
+| `MCP_OAUTH_ALLOWED_INSTANCES` | `*.simplifier.io,*.simplifier.cloud` | Instances users may choose (host names, `*.` = any sub-domain). Empty: only `SIMPLIFIER_BASE_URL`, no instance field |
 | `MCP_OAUTH_ACCESS_TOKEN_TTL` | `3600` | Access token lifetime in seconds |
 | `MCP_OAUTH_REFRESH_TOKEN_TTL` | `2592000` | Refresh token lifetime in seconds (on refresh the Simplifier credential is re-checked) |
 

@@ -18,7 +18,7 @@ import {
   redact,
   UtcpHttpError,
 } from "./executor.js";
-import { filterTools, loadManifest, searchTools, urlPathOf, type UtcpManual, type UtcpTool } from "./manifest.js";
+import { fetchManual, filterTools, loadManifest, searchTools, urlPathOf, type UtcpManual, type UtcpTool } from "./manifest.js";
 import { jsonSchemaToZodShape } from "./schema.js";
 
 /** Manifest state shared by all MCP server instances (one per HTTP request in stateless mode). */
@@ -48,6 +48,41 @@ export function getUtcpState(): UtcpState | undefined {
 /** For tests. */
 export function setUtcpState(newState: UtcpState | undefined): void {
   state = newState;
+  instanceStates.clear();
+}
+
+const INSTANCE_CACHE_MS = 6 * 3600_000;
+const INSTANCE_RETRY_MS = 10 * 60_000;
+const MAX_INSTANCES = 50;
+const instanceStates = new Map<string, { promise: Promise<UtcpState | undefined>; expiresAt: number }>();
+
+/**
+ * UTCP state for a Simplifier instance (OAuth logins to other instances than SIMPLIFIER_BASE_URL).
+ * The instance's own manifest is fetched once and cached in memory, because the available endpoints
+ * depend on the Simplifier version. Falls back to the default manifest if it cannot be loaded.
+ */
+export async function utcpStateForInstance(instanceUrl: string, cfg: Config = globalConfig,
+  load: (baseUrl: string) => Promise<UtcpManual> = fetchManual): Promise<UtcpState | undefined> {
+  if (cfg.utcp.mode === "off") return undefined;
+  const origin = new URL(instanceUrl).origin;
+  if (origin === new URL(cfg.simplifierBaseUrl).origin) return state;
+  const cached = instanceStates.get(origin);
+  if (cached && cached.expiresAt > Date.now()) return cached.promise;
+
+  if (instanceStates.size >= MAX_INSTANCES) {
+    const oldest = instanceStates.keys().next().value;
+    if (oldest) instanceStates.delete(oldest);
+  }
+  const entry = { promise: Promise.resolve<UtcpState | undefined>(state), expiresAt: Date.now() + INSTANCE_CACHE_MS };
+  entry.promise = load(origin)
+    .then(manual => ({ manual, tools: new Map(filterTools(manual.tools, cfg.utcp).map(tool => [tool.name, tool])) }))
+    .catch(error => {
+      console.error(`UTCP manifest of ${origin} not available, using the default manifest: ${(error as Error).message}`);
+      entry.expiresAt = Date.now() + INSTANCE_RETRY_MS;
+      return state;
+    });
+  instanceStates.set(origin, entry);
+  return entry.promise;
 }
 
 export const META_TOOL_NAMES = ["utcp-categories", "utcp-search", "utcp-describe", "utcp-call"] as const;
@@ -191,8 +226,9 @@ export function groupByCategory(tools: Iterable<UtcpTool>, cfg: Config): Categor
  * - mode "all": meta tools + one tool per manifest entry (utcp-<category>-<name>)
  * Manifest entries covered by a native tool of this server are not offered as operations or tools.
  */
-export function registerUtcpTools(server: McpServer, client: SimplifierClient, cfg: Config = globalConfig): void {
-  const current = state;
+export function registerUtcpTools(server: McpServer, client: SimplifierClient, cfg: Config = globalConfig,
+  stateOverride?: UtcpState): void {
+  const current = stateOverride ?? state;
   if (cfg.utcp.mode === "off" || !current) return;
   const allTools = () => [...current.tools.values()];
   const groups = groupByCategory(allTools(), cfg);

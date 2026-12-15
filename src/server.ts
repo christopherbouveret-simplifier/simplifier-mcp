@@ -5,11 +5,12 @@ import {registerTools} from "./tools/index.js";
 import {McpServer} from "@modelcontextprotocol/sdk/server/mcp.js";
 import {registerResources} from "./resources/index.js";
 import {registerPrompts} from "./prompts/index.js";
+import type {UtcpState} from "./utcp/tools.js";
 
 export class SimplifierMCPServer {
   private server: McpServer;
 
-  constructor(simplifier: SimplifierClient = new SimplifierClient()) {
+  constructor(simplifier: SimplifierClient = new SimplifierClient(), options: { utcpState?: UtcpState | undefined } = {}) {
     this.server = new McpServer(
       {
         name: 'simplifier-mcp',
@@ -43,12 +44,12 @@ do not guess or try to find the available methods via debugging.
       }
     );
 
-    this.setupHandlers(this.server, simplifier);
+    this.setupHandlers(this.server, simplifier, options.utcpState);
   }
 
-  private setupHandlers(mcpServer: McpServer, apiClient: SimplifierClient): void {
+  private setupHandlers(mcpServer: McpServer, apiClient: SimplifierClient, utcpState?: UtcpState): void {
     registerResources(mcpServer, apiClient);
-    registerTools(mcpServer, apiClient);
+    registerTools(mcpServer, apiClient, utcpState);
     registerPrompts(mcpServer, apiClient);
   }
 

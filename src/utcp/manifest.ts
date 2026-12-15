@@ -118,6 +118,14 @@ export async function fetchManifest(baseUrl: string, manifestPath: string): Prom
   return { manual, meta };
 }
 
+/** Download and validate the manual of an instance without storing it (other instances in OAuth mode). */
+export async function fetchManual(baseUrl: string, timeoutMs = 15_000): Promise<UtcpManual> {
+  const source = `${baseUrl.replace(/\/+$/, "")}/.well-known/utcp`;
+  const response = await fetch(source, { headers: { Accept: "application/json" }, redirect: "manual", signal: AbortSignal.timeout(timeoutMs) });
+  if (!response.ok) throw new Error(`Fetching UTCP manifest from ${source} failed: HTTP ${response.status}`);
+  return validateManual(JSON.parse(await response.text()));
+}
+
 export async function readManifestMeta(manifestPath: string): Promise<ManifestMeta | undefined> {
   try {
     return JSON.parse(await fs.readFile(metaPathFor(manifestPath), "utf8"));

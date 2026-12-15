@@ -18,6 +18,8 @@ import { LOGIN_PAGE_HEADERS, renderLoginPage, renderMessagePage } from "./login-
 export interface VerifiedLogin {
   credentials: SimplifierCredentials;
   username: string;
+  /** Origin of the Simplifier instance the user signed in to */
+  instanceUrl: string;
 }
 
 /** Validates login input against the Simplifier instance. Throws LoginError on bad credentials. */
@@ -32,6 +34,8 @@ export interface Grant {
   username: string;
   method: OAuthLoginMethod;
   credentials: SimplifierCredentials;
+  /** Origin of the Simplifier instance all requests of this grant go to */
+  instanceUrl: string;
   scopes: string[];
   resource?: URL | undefined;
   createdAt: number;
@@ -112,12 +116,13 @@ export class SimplifierOAuthProvider implements OAuthServerProvider {
   constructor(
     private readonly options: {
       config: OAuthConfig;
-      instanceUrl: string;
+      /** Pre-filled instance on the login page (SIMPLIFIER_BASE_URL) */
+      defaultInstance: string;
       /** Canonical resource URL of the MCP endpoint (RFC 8707), e.g. https://mcp.example.com/mcp */
       resourceUrl: URL;
       verifyLogin: LoginVerifier;
       /** Checks whether a stored Simplifier credential is still valid (used on refresh). */
-      checkCredentials: (credentials: SimplifierCredentials) => Promise<boolean>;
+      checkCredentials: (credentials: SimplifierCredentials, instanceUrl: string) => Promise<boolean>;
     },
   ) {
     this.cleanupTimer = setInterval(() => this.cleanup(), 60_000);
@@ -167,7 +172,7 @@ export class SimplifierOAuthProvider implements OAuthServerProvider {
   }
 
   private sendLoginPage(res: Response, pendingId: string, client: OAuthClientInformationFull, params: AuthorizationParams,
-    extra: { error?: string; selected?: OAuthLoginMethod; username?: string | undefined } = {}, status = 200): void {
+    extra: { error?: string; selected?: OAuthLoginMethod; username?: string | undefined; instance?: string | undefined } = {}, status = 200): void {
     let redirectHost = params.redirectUri;
     try {
       const url = new URL(params.redirectUri);
@@ -177,7 +182,8 @@ export class SimplifierOAuthProvider implements OAuthServerProvider {
       pendingId,
       clientName: client.client_name || "An MCP client",
       redirectHost,
-      instanceUrl: this.options.instanceUrl,
+      defaultInstance: this.options.defaultInstance,
+      allowedInstances: this.options.config.allowedInstances,
       methods: this.options.config.loginMethods,
       ...extra,
     }));
@@ -213,7 +219,7 @@ export class SimplifierOAuthProvider implements OAuthServerProvider {
       const message = error instanceof LoginError ? error.message : "Sign-in failed. Please try again.";
       if (!(error instanceof LoginError)) console.error("OAuth login error:", (error as Error).message);
       this.sendLoginPage(res, pendingId, pending.client, pending.params,
-        { error: message, selected: method, username: method === "password" ? body.username : undefined }, 401);
+        { error: message, selected: method, username: method === "password" ? body.username : undefined, instance: body.instance }, 401);
       return;
     }
 
@@ -273,6 +279,7 @@ export class SimplifierOAuthProvider implements OAuthServerProvider {
       username: entry.login.username,
       method: entry.method,
       credentials: entry.login.credentials,
+      instanceUrl: entry.login.instanceUrl,
       scopes: entry.scopes,
       resource: resource ?? entry.resource ?? this.options.resourceUrl,
       createdAt: now(),
@@ -293,7 +300,7 @@ export class SimplifierOAuthProvider implements OAuthServerProvider {
     }
     this.checkResource(resource);
     this.refreshTokens.delete(key); // rotation
-    if (!(await this.options.checkCredentials(grant.credentials))) {
+    if (!(await this.options.checkCredentials(grant.credentials, grant.instanceUrl))) {
       this.revokeGrant(grant.id);
       throw new InvalidGrantError("The Simplifier login has expired; please sign in again");
     }
@@ -327,7 +334,7 @@ export class SimplifierOAuthProvider implements OAuthServerProvider {
       scopes: grant.scopes,
       expiresAt: Math.floor(entry.expiresAt / 1000),
       ...(grant.resource ? { resource: grant.resource } : {}),
-      extra: { grantId: grant.id, username: grant.username },
+      extra: { grantId: grant.id, username: grant.username, instanceUrl: grant.instanceUrl },
     };
   }
 

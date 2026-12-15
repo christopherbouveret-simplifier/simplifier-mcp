@@ -61,7 +61,8 @@ Exactly one of the following environment variables must be set:
 ### ✅ Transports
 - stdio (default) and Streamable HTTP (`MCP_TRANSPORT=http`, `src/http-transport.ts`, Express)
 - HTTP client auth `MCP_AUTH`: none, bearer (static token) or oauth (`src/auth/`: OAuth 2.1 + dynamic client
-  registration; users sign in with their own Simplifier PAT, username/password or token; state in memory)
+  registration; users choose an allowed instance (`MCP_OAUTH_ALLOWED_INSTANCES`, `src/auth/instances.ts`) and sign in with
+  their own Simplifier PAT, username/password or token; grants are bound to the instance; state in memory)
 
 ## Next Development Steps
 

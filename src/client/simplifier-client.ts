@@ -66,8 +66,12 @@ export class SimplifierClient {
   private simplifierToken?: string | undefined;
   private readonly credentials?: SimplifierCredentials | undefined;
 
-  constructor(credentials?: SimplifierCredentials) {
-    this.baseUrl = config.simplifierBaseUrl;
+  /**
+   * @param credentials per-user credentials (default: server-wide credentials from the configuration)
+   * @param baseUrl instance origin (default: SIMPLIFIER_BASE_URL); used for OAuth logins to other instances
+   */
+  constructor(credentials?: SimplifierCredentials, baseUrl?: string) {
+    this.baseUrl = (baseUrl ?? config.simplifierBaseUrl).replace(/\/+$/, '');
     this.credentials = credentials;
   }
 

@@ -42,6 +42,11 @@ export interface OAuthConfig {
   refreshTokenTtl: number;
   /** Login options offered on the login page */
   loginMethods: OAuthLoginMethod[];
+  /**
+   * Simplifier instances users may choose on the login page (host names, `*.` wildcards).
+   * SIMPLIFIER_BASE_URL is always allowed. Empty list: only SIMPLIFIER_BASE_URL.
+   */
+  allowedInstances: string[];
 }
 
 export interface HttpTransportConfig {
@@ -212,6 +217,9 @@ export function validateConfig(): Config {
         accessTokenTtl: Number(process.env.MCP_OAUTH_ACCESS_TOKEN_TTL || 3600),
         refreshTokenTtl: Number(process.env.MCP_OAUTH_REFRESH_TOKEN_TTL || 30 * 24 * 3600),
         loginMethods: parseLoginMethods(process.env.MCP_OAUTH_LOGIN_METHODS),
+        allowedInstances: process.env.MCP_OAUTH_ALLOWED_INSTANCES === undefined
+          ? ['*.simplifier.io', '*.simplifier.cloud']
+          : list(process.env.MCP_OAUTH_ALLOWED_INSTANCES),
       },
     },
     utcp: {

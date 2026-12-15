@@ -34,7 +34,7 @@ export function fullConfig(utcp: Partial<UtcpConfig> = {}): Config {
       auth: "none",
       trustProxy: false,
       stateful: false,
-      oauth: { accessTokenTtl: 3600, refreshTokenTtl: 86400, loginMethods: ["apitoken", "password", "token"] },
+      oauth: { accessTokenTtl: 3600, refreshTokenTtl: 86400, loginMethods: ["apitoken", "password", "token"], allowedInstances: ["*.simplifier.io"] },
     },
     utcp: utcpConfig(utcp),
   };

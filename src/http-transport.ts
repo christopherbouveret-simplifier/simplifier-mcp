@@ -10,6 +10,8 @@ import { SimplifierClient } from "./client/simplifier-client.js";
 import { SimplifierMCPServer } from "./server.js";
 import { SimplifierOAuthProvider } from "./auth/oauth-provider.js";
 import { createSimplifierLoginVerifier, credentialsStillValid } from "./auth/simplifier-login.js";
+import { createInstanceValidator } from "./auth/instances.js";
+import { utcpStateForInstance, type UtcpState } from "./utcp/tools.js";
 
 const LOGIN_WINDOW_MS = 15 * 60_000;
 const LOGIN_MAX_PER_IP = 30;
@@ -82,11 +84,16 @@ export async function createHttpApp(cfg: Config): Promise<{ app: express.Express
       throw new Error("MCP_PUBLIC_URL must be an origin without path, e.g. https://mcp.example.com");
     }
     const mcpUrl = new URL("/mcp", publicUrl);
+    const defaultInstance = new URL(cfg.simplifierBaseUrl).origin;
+    const resolveInstance = createInstanceValidator({ defaultInstance, allowlist: httpCfg.oauth.allowedInstances });
     oauth = new SimplifierOAuthProvider({
       config: httpCfg.oauth,
-      instanceUrl: cfg.simplifierBaseUrl,
+      defaultInstance,
       resourceUrl: mcpUrl,
-      verifyLogin: createSimplifierLoginVerifier(cfg.simplifierBaseUrl),
+      // Without an allowlist users cannot choose an instance: empty input = default instance
+      verifyLogin: createSimplifierLoginVerifier(httpCfg.oauth.allowedInstances.length
+        ? resolveInstance
+        : async () => defaultInstance),
       checkCredentials: credentialsStillValid,
     });
     app.use(mcpAuthRouter({
@@ -106,16 +113,20 @@ export async function createHttpApp(cfg: Config): Promise<{ app: express.Express
       + "Anyone who can reach it acts with the configured Simplifier credentials.");
   }
 
-  /** Simplifier client for the request: the signed-in user's credentials (oauth) or the server credentials. */
-  const clientFor = (req: Request): SimplifierClient => {
+  /**
+   * MCP server for the request: with OAuth it uses the signed-in user's credentials, instance and that
+   * instance's UTCP manifest; otherwise the server-wide credentials.
+   */
+  const serverFor = async (req: Request): Promise<SimplifierMCPServer> => {
     if (oauth) {
       const grantId = req.auth?.extra?.grantId as string | undefined;
       const grant = grantId ? oauth.getGrant(grantId) : undefined;
       if (!grant) throw new Error("No grant for this access token");
-      return new SimplifierClient(grant.credentials);
+      const utcpState: UtcpState | undefined = await utcpStateForInstance(grant.instanceUrl, cfg);
+      return new SimplifierMCPServer(new SimplifierClient(grant.credentials, grant.instanceUrl), { utcpState });
     }
     if (!sharedClient) throw new Error("No Simplifier credentials configured");
-    return sharedClient;
+    return new SimplifierMCPServer(sharedClient);
   };
   const grantOf = (req: Request) => (req.auth?.extra?.grantId as string | undefined) ?? "";
 
@@ -127,7 +138,7 @@ export async function createHttpApp(cfg: Config): Promise<{ app: express.Express
 
   app.post("/mcp", authenticate, json, handle(async (req, res) => {
     if (!httpCfg.stateful) {
-      const server = new SimplifierMCPServer(clientFor(req));
+      const server = await serverFor(req);
       const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
       res.on("close", () => {
         void transport.close();
@@ -153,7 +164,7 @@ export async function createHttpApp(cfg: Config): Promise<{ app: express.Express
     transport.onclose = () => {
       if (transport.sessionId) sessions.delete(transport.sessionId);
     };
-    await new SimplifierMCPServer(clientFor(req)).connect(transport);
+    await (await serverFor(req)).connect(transport);
     await transport.handleRequest(req, res, req.body);
   }));
 

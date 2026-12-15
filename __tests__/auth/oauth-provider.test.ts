@@ -24,16 +24,16 @@ const RESOURCE = new URL("https://mcp.test/mcp");
 const verifier = "a".repeat(64);
 const challenge = createHash("sha256").update(verifier).digest("base64url");
 
-function setup(overrides: { verifyLogin?: LoginVerifier; checkCredentials?: () => Promise<boolean>; ttl?: number } = {}) {
+function setup(overrides: { verifyLogin?: LoginVerifier; checkCredentials?: (c: any, instance: string) => Promise<boolean>; ttl?: number; allowed?: string[] } = {}) {
   const verifyLogin: LoginVerifier = overrides.verifyLogin ?? (async (method, input) => {
     if (method === "apitoken" && input.apitoken === "good-pat") {
-      return { credentials: { kind: "apiToken", apiToken: "good-pat" }, username: "alice" };
+      return { credentials: { kind: "apiToken", apiToken: "good-pat" }, username: "alice", instanceUrl: input.instance || "https://sf.test" };
     }
     throw new LoginError("The personal access token was rejected.");
   });
   const provider = new SimplifierOAuthProvider({
-    config: { accessTokenTtl: overrides.ttl ?? 3600, refreshTokenTtl: 86400, loginMethods: ["apitoken", "password", "token"] },
-    instanceUrl: "https://sf.test",
+    config: { accessTokenTtl: overrides.ttl ?? 3600, refreshTokenTtl: 86400, loginMethods: ["apitoken", "password", "token"], allowedInstances: overrides.allowed ?? ["*.simplifier.io"] },
+    defaultInstance: "https://sf.test",
     resourceUrl: RESOURCE,
     verifyLogin,
     checkCredentials: overrides.checkCredentials ?? (async () => true),
@@ -193,10 +193,36 @@ describe("SimplifierOAuthProvider", () => {
     await expect(provider.verifyAccessToken(tokens.access_token)).rejects.toThrow(/expired/);
   });
 
+  it("offers an instance field pre-filled with the default and keeps the entered instance after errors", async () => {
+    provider = setup();
+    const client = await register(provider);
+    const { page, res } = await authorizeAndLogin(provider, client, { method: "apitoken", apitoken: "bad", instance: "https://other.simplifier.io" });
+    expect(page.body).toContain('name="instance"');
+    expect(page.body).toContain('value="https://sf.test"');
+    expect(page.body).toContain("Allowed: *.simplifier.io");
+    expect(res.body).toContain('value="https://other.simplifier.io"');
+  });
+
+  it("binds the grant to the chosen instance and re-checks credentials there on refresh", async () => {
+    const checked: string[] = [];
+    provider = setup({ checkCredentials: async (_c, instance) => { checked.push(instance); return true; } });
+    const client = await register(provider);
+    const { res } = await authorizeAndLogin(provider, client, { method: "apitoken", apitoken: "good-pat", instance: "https://other.simplifier.io" });
+    const code = new URL(res.location!).searchParams.get("code")!;
+    const tokens = await provider.exchangeAuthorizationCode(client, code, verifier);
+    const info = await provider.verifyAccessToken(tokens.access_token);
+    expect(info.extra!.instanceUrl).toBe("https://other.simplifier.io");
+    expect(provider.getGrant(info.extra!.grantId as string)!.instanceUrl).toBe("https://other.simplifier.io");
+    await provider.exchangeRefreshToken(client, tokens.refresh_token!);
+    expect(checked).toEqual(["https://other.simplifier.io"]);
+  });
+
   it("only offers configured login methods", () => {
-    const html = renderLoginPage({ pendingId: "p", clientName: "c", redirectHost: "h", instanceUrl: "https://sf.test", methods: ["apitoken"] });
+    const html = renderLoginPage({ pendingId: "p", clientName: "c", redirectHost: "h", defaultInstance: "https://sf.test", allowedInstances: [], methods: ["apitoken"] });
     expect(html).toContain('name="apitoken"');
     expect(html).not.toContain('name="password"');
+    expect(html).not.toContain('name="instance"');
+    expect(html).toContain("<b>https://sf.test</b>");
     expect(escapeHtml(`<a href="x">'&`)).toBe("&lt;a href=&quot;x&quot;&gt;&#39;&amp;");
   });
 });

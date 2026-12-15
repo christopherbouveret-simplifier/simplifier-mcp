@@ -12,7 +12,7 @@ import { NATIVE_EQUIVALENTS } from "../../src/utcp/duplicates";
 import { checkGuard, isWriteTool } from "../../src/utcp/guard";
 import { filterTools, searchTools, validateManual, type UtcpManual } from "../../src/utcp/manifest";
 import { jsonSchemaToZodShape } from "../../src/utcp/schema";
-import { categoryToolName, endpointToolNames, META_TOOL_NAMES, registerUtcpTools, setUtcpState } from "../../src/utcp/tools";
+import { categoryToolName, endpointToolNames, META_TOOL_NAMES, registerUtcpTools, setUtcpState, utcpStateForInstance } from "../../src/utcp/tools";
 import { CATEGORIES, categoryOf, FALLBACK_CATEGORY } from "../../src/utcp/categories";
 import { bundledManual, fullConfig, jsonResponse, utcpConfig } from "./helpers";
 import { z } from "zod";
@@ -330,5 +330,44 @@ describe("UTCP layer", () => {
         expect(() => z.object(jsonSchemaToZodShape(tl.inputs))).not.toThrow();
       }
     });
+  });
+});
+
+describe("UTCP state per instance", () => {
+  const manualWith = (names: string[]) => validateManual({ tools: names.map(name => ({ name, description: name, tags: ["users"], inputs: { type: "object", properties: {} }, outputs: {}, tool_call_template: { call_template_type: "http", url: "${SIMPLIFIER_HOST}/x/" + name, http_method: "GET" } })) });
+
+  afterEach(() => setUtcpState(undefined));
+
+  it("uses the default state for the default instance and loads other instances once", async () => {
+    const defaultState = { manual: manualWith(["a"]), tools: new Map() };
+    setUtcpState(defaultState as any);
+    const cfg = fullConfig();
+    const load = jest.fn(async () => manualWith(["b", "c"]));
+    expect(await utcpStateForInstance("https://sf.test", cfg, load)).toBe(defaultState);
+    const other = await utcpStateForInstance("https://other.simplifier.io", cfg, load);
+    expect([...other!.tools.keys()]).toEqual(["b", "c"]);
+    await utcpStateForInstance("https://other.simplifier.io/", cfg, load);
+    expect(load).toHaveBeenCalledTimes(1);
+  });
+
+  it("falls back to the default manifest when an instance manifest cannot be loaded", async () => {
+    const defaultState = { manual: manualWith(["a"]), tools: new Map() };
+    setUtcpState(defaultState as any);
+    const spy = jest.spyOn(console, "error").mockImplementation(() => undefined);
+    const state = await utcpStateForInstance("https://broken.simplifier.io", fullConfig(), async () => { throw new Error("404"); });
+    expect(state).toBe(defaultState);
+    spy.mockRestore();
+  });
+
+  it("returns nothing in mode off", async () => {
+    expect(await utcpStateForInstance("https://other.simplifier.io", fullConfig({ mode: "off" }), async () => manualWith(["x"]))).toBeUndefined();
+  });
+
+  it("registers tools from an explicit state", () => {
+    const server = { tool: jest.fn() };
+    const explicit = { manual: manualWith(["only_one"]), tools: new Map(manualWith(["only_one"]).tools.map(t => [t.name, t])) };
+    registerUtcpTools(server as any, { getBaseUrl: () => "https://x", getAuthMode: () => "apiToken", rawRequest: jest.fn() } as any, fullConfig(), explicit);
+    const search = server.tool.mock.calls.find(c => c[0] === "utcp-search")!;
+    expect(search[1]).toContain("1 tools");
   });
 });

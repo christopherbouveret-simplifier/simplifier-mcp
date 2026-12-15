@@ -4,7 +4,12 @@ export interface LoginPageOptions {
   pendingId: string;
   clientName: string;
   redirectHost: string;
-  instanceUrl: string;
+  /** Pre-filled instance (SIMPLIFIER_BASE_URL) */
+  defaultInstance: string;
+  /** Allowed instance patterns; empty = only the default instance (no input field) */
+  allowedInstances: string[];
+  /** Instance entered by the user (re-shown after an error) */
+  instance?: string | undefined;
   methods: OAuthLoginMethod[];
   selected?: OAuthLoginMethod | undefined;
   username?: string | undefined;
@@ -38,9 +43,15 @@ export const LOGIN_PAGE_HEADERS: Record<string, string> = {
  */
 export function renderLoginPage(o: LoginPageOptions): string {
   const selected = o.selected && o.methods.includes(o.selected) ? o.selected : o.methods[0]!;
+  const chooseInstance = o.allowedInstances.length > 0;
+  const instanceField = chooseInstance
+    ? `<label>Simplifier instance<input type="text" name="instance" inputmode="url" autocomplete="url" spellcheck="false"
+         value="${escapeHtml(o.instance || o.defaultInstance)}" placeholder="https://myinstance.simplifier.io" required></label>
+       <p class="hint">Allowed: ${escapeHtml(o.allowedInstances.join(", "))}</p>`
+    : "";
   const forms = o.methods.map(method => {
     const fields = method === "apitoken"
-      ? `<label>Personal access token<input type="password" name="apitoken" autocomplete="off" required autofocus></label>
+      ? `<label>Personal access token<input type="password" name="apitoken" autocomplete="off" required></label>
          <p class="hint">Works for every user type, including single sign-on. Create one in Simplifier under your user profile (API tokens).</p>`
       : method === "password"
         ? `<label>Username<input type="text" name="username" autocomplete="username" value="${escapeHtml(o.username ?? "")}" required></label>
@@ -53,6 +64,7 @@ export function renderLoginPage(o: LoginPageOptions): string {
       <form method="post" action="/oauth/login">
         <input type="hidden" name="pending" value="${escapeHtml(o.pendingId)}">
         <input type="hidden" name="method" value="${method}">
+        ${instanceField}
         ${fields}
         <button type="submit">Sign in and allow access</button>
       </form>
@@ -78,7 +90,7 @@ export function renderLoginPage(o: LoginPageOptions): string {
 </style></head>
 <body><main>
   <h1>Sign in to Simplifier</h1>
-  <p class="meta"><b>${escapeHtml(o.clientName)}</b> requests access to <b>${escapeHtml(o.instanceUrl)}</b> with your permissions.
+  <p class="meta"><b>${escapeHtml(o.clientName)}</b> requests access to ${chooseInstance ? "your Simplifier instance" : `<b>${escapeHtml(o.defaultInstance)}</b>`} with your permissions.
   After sign-in you are redirected to <b>${escapeHtml(o.redirectHost)}</b>.</p>
   ${o.error ? `<div class="error" role="alert">${escapeHtml(o.error)}</div>` : ""}
   ${forms}
