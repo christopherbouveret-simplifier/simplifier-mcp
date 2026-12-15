@@ -81,7 +81,7 @@ async function main() {
     const config = getConfig();
 
     if(!config.skipConnectionTest) {
-      if(!checkConnection(config)) {
+      if(!(await checkConnection(config))) {
         // do not exit while error server is running
         return;
       }
