@@ -21,11 +21,16 @@ import { startHttpTransport } from './http-transport.js';
 
 async function checkConnection(config: DisplayConfig) {
     // Check connection to Simplifier before starting the MCP server
-    const client = new SimplifierClient();
     console.error('Checking connection to Simplifier...');
 
     try {
-      const pingResult = await client.ping();
+      // Without server credentials (MCP_AUTH=oauth) only the unauthenticated version endpoint can be checked
+      const pingResult = fullConfig.hasServerCredentials
+        ? await new SimplifierClient().ping()
+        : await fetch(`${config.baseUrl}/client/2.0/version`).then(async r => {
+            if (!r.ok) throw new Error(`HTTP ${r.status}: ${r.statusText}`);
+            return typeof ((await r.json()) as { version?: unknown }).version === 'string';
+          });
 
       if (pingResult === false) {
         // Server responded but didn't return expected "pong" message
@@ -99,7 +104,7 @@ async function main() {
 
     // Connection successful, start the MCP server
     if (fullConfig.transport === 'http') {
-      await startHttpTransport(fullConfig.http);
+      await startHttpTransport(fullConfig);
     } else {
       const server = new SimplifierMCPServer();
       await server.run();

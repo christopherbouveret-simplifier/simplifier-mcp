@@ -59,7 +59,9 @@ Exactly one of the following environment variables must be set:
 - Write calls need `confirm: true`; manifest entries covered by native tools are listed in `src/utcp/duplicates.ts`
 
 ### ✅ Transports
-- stdio (default) and Streamable HTTP (`MCP_TRANSPORT=http`, `src/http-transport.ts`)
+- stdio (default) and Streamable HTTP (`MCP_TRANSPORT=http`, `src/http-transport.ts`, Express)
+- HTTP client auth `MCP_AUTH`: none, bearer (static token) or oauth (`src/auth/`: OAuth 2.1 + dynamic client
+  registration; users sign in with their own Simplifier PAT, username/password or token; state in memory)
 
 ## Next Development Steps
 

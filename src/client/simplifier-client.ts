@@ -45,6 +45,15 @@ const REDACTED_HEADERS = new Set(['simplifiertoken', 'apitoken', 'authorization'
 export type AuthMode = 'apiToken' | 'basic' | 'simplifierToken' | 'credentialsFile';
 
 /**
+ * Per-user credentials (e.g. from an OAuth login). When given to the constructor they replace the
+ * server-wide credentials from the configuration.
+ */
+export type SimplifierCredentials =
+  | { kind: 'apiToken'; apiToken: string }
+  | { kind: 'simplifierToken'; simplifierToken: string }
+  | { kind: 'basic'; username: string; password: string };
+
+/**
  * Client for interacting with Simplifier Low Code Platform REST API
  *
  * Requests are authenticated with exactly one of:
@@ -55,14 +64,26 @@ export type AuthMode = 'apiToken' | 'basic' | 'simplifierToken' | 'credentialsFi
 export class SimplifierClient {
   private baseUrl: string;
   private simplifierToken?: string | undefined;
+  private readonly credentials?: SimplifierCredentials | undefined;
 
-  constructor() {
+  constructor(credentials?: SimplifierCredentials) {
     this.baseUrl = config.simplifierBaseUrl;
+    this.credentials = credentials;
   }
 
   getBaseUrl(): string { return this.baseUrl; }
 
+  /** Secret values used by this client (for redaction in tool output). */
+  getSecrets(): string[] {
+    const c = this.credentials;
+    if (!c) return [];
+    if (c.kind === 'apiToken') return [c.apiToken];
+    if (c.kind === 'simplifierToken') return [c.simplifierToken];
+    return [c.password];
+  }
+
   getAuthMode(): AuthMode {
+    if (this.credentials) return this.credentials.kind;
     if (config.apiToken) return 'apiToken';
     if (config.username && config.password) return 'basic';
     if (config.simplifierToken) return 'simplifierToken';
@@ -147,6 +168,15 @@ export class SimplifierClient {
   }
 
   private async getAuthHeaders(): Promise<Record<string, string>> {
+    const c = this.credentials;
+    if (c) {
+      if (c.kind === 'apiToken') return { 'ApiToken': c.apiToken };
+      if (c.kind === 'simplifierToken') return { 'SimplifierToken': c.simplifierToken };
+      return { 'Authorization': `Basic ${Buffer.from(`${c.username}:${c.password}`).toString('base64')}` };
+    }
+    if (!config.hasServerCredentials && config.hasServerCredentials !== undefined) {
+      throw new Error('No Simplifier credentials available for this request');
+    }
     if (config.apiToken) {
       return { 'ApiToken': config.apiToken };
     }

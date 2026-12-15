@@ -63,7 +63,8 @@ in the form of
 **Note**: Exactly one of *SIMPLIFIER_TOKEN*, *SIMPLIFIER_APITOKEN*, *SIMPLIFIER_CREDENTIALS_FILE* or
 *SIMPLIFIER_USERNAME*/*SIMPLIFIER_PASSWORD* must be set.
 
-**SIMPLIFIER_UTCP_*** / **MCP_TRANSPORT** / **MCP_HTTP_*** - UTCP layer and HTTP transport, see README.md.
+**SIMPLIFIER_UTCP_*** / **MCP_TRANSPORT** / **MCP_HTTP_*** / **MCP_AUTH** / **MCP_PUBLIC_URL** / **MCP_OAUTH_*** -
+UTCP layer, HTTP transport and OAuth, see README.md. With `MCP_AUTH=oauth` no server-wide Simplifier credentials are required.
 
 **HTTP_REQUEST_LOG_FILE** -
 
@@ -102,6 +103,12 @@ simplifier-mcp/
 ### `/src/client`
 - **`simplifier-client.ts`**: REST API client for communicating with Simplifier platform
 - **`types.ts`**: TypeScript type definitions for Simplifier entities (Connectors, BusinessObjects)
+
+### `/src/auth`
+OAuth 2.1 authorization server for the HTTP transport (`MCP_AUTH=oauth`): in-memory provider used by the SDK's
+`mcpAuthRouter`/`requireBearerAuth` (`oauth-provider.ts`), the sign-in page (`login-page.ts`) and the validation of
+Simplifier credentials (`simplifier-login.ts`). Each grant holds the user's Simplifier credential; `http-transport.ts`
+creates a `SimplifierClient` with it for every request.
 
 ### `/src/utcp`
 Generic access to all endpoints of the instance's UTCP manifest (`manifest/utcp.json`, refreshed with

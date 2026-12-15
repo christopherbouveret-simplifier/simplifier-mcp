@@ -194,6 +194,45 @@ describe('Configuration', () => {
       expect(config.utcp.readOnly).toBe(true);
     });
 
+    it('allows OAuth without server credentials but requires http transport and a public URL', () => {
+      delete process.env.SIMPLIFIER_TOKEN;
+      process.env.MCP_AUTH = 'oauth';
+      process.env.MCP_TRANSPORT = 'http';
+      process.env.MCP_PUBLIC_URL = 'https://mcp.example.com/';
+      const config = validateConfig();
+      expect(config.hasServerCredentials).toBe(false);
+      expect(config.http.auth).toBe('oauth');
+      expect(config.http.publicUrl).toBe('https://mcp.example.com');
+      expect(config.http.oauth.loginMethods).toEqual(['apitoken', 'password', 'token']);
+
+      process.env.MCP_PUBLIC_URL = 'http://mcp.example.com';
+      expect(() => validateConfig()).toThrow(/must use https/);
+      delete process.env.MCP_PUBLIC_URL;
+      expect(() => validateConfig()).toThrow(/requires MCP_PUBLIC_URL/);
+      process.env.MCP_PUBLIC_URL = 'https://mcp.example.com';
+      process.env.MCP_TRANSPORT = 'stdio';
+      expect(() => validateConfig()).toThrow(/requires MCP_TRANSPORT=http/);
+
+      process.env.MCP_TRANSPORT = 'http';
+      process.env.MCP_OAUTH_LOGIN_METHODS = 'apitoken,magic';
+      expect(() => validateConfig()).toThrow(/unknown method 'magic'/);
+
+      delete process.env.MCP_AUTH;
+      delete process.env.MCP_TRANSPORT;
+      delete process.env.MCP_PUBLIC_URL;
+      delete process.env.MCP_OAUTH_LOGIN_METHODS;
+    });
+
+    it('still requires server credentials without OAuth and derives bearer mode from the token', () => {
+      delete process.env.SIMPLIFIER_TOKEN;
+      expect(() => validateConfig()).toThrow(/Either variable/);
+      process.env.SIMPLIFIER_TOKEN = 'x';
+      process.env.MCP_HTTP_AUTH_TOKEN = 'secret';
+      expect(validateConfig().http.auth).toBe('bearer');
+      delete process.env.MCP_HTTP_AUTH_TOKEN;
+      expect(validateConfig().http.auth).toBe('none');
+    });
+
     it('rejects invalid utcp mode and transport', () => {
       process.env.SIMPLIFIER_UTCP_MODE = 'everything';
       expect(() => validateConfig()).toThrow(/SIMPLIFIER_UTCP_MODE/);

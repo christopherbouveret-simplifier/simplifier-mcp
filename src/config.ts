@@ -4,6 +4,8 @@ dotenv.config();
 
 export type UtcpMode = 'off' | 'meta' | 'categories' | 'all';
 export type TransportMode = 'stdio' | 'http';
+export type McpAuthMode = 'none' | 'bearer' | 'oauth';
+export type OAuthLoginMethod = 'apitoken' | 'password' | 'token';
 
 export interface UtcpConfig {
   /** off: no UTCP tools; meta: utcp-categories/-search/-describe/-call; categories: meta + one tool per category; all: meta + one tool per manifest entry */
@@ -33,13 +35,29 @@ export interface UtcpConfig {
   timeoutMs: number;
 }
 
+export interface OAuthConfig {
+  /** Lifetime of issued access tokens in seconds */
+  accessTokenTtl: number;
+  /** Lifetime of issued refresh tokens in seconds */
+  refreshTokenTtl: number;
+  /** Login options offered on the login page */
+  loginMethods: OAuthLoginMethod[];
+}
+
 export interface HttpTransportConfig {
   host: string;
   port: number;
-  /** Bearer token clients must send; strongly recommended for non-local binds */
+  /** How MCP clients authenticate against this server (HTTP transport only) */
+  auth: McpAuthMode;
+  /** Bearer token clients must send (auth mode bearer) */
   authToken?: string | undefined;
+  /** Public base URL of this server, e.g. https://mcp.example.com (required for auth mode oauth) */
+  publicUrl?: string | undefined;
+  /** Trust X-Forwarded-* headers (set when running behind a reverse proxy) */
+  trustProxy: boolean;
   /** Keep MCP sessions (needed for server->client notifications) */
   stateful: boolean;
+  oauth: OAuthConfig;
 }
 
 export interface Config {
@@ -49,6 +67,8 @@ export interface Config {
   credentialsFile?: string | undefined;
   username?: string | undefined;
   password?: string | undefined;
+  /** True if server-wide Simplifier credentials are configured (optional with MCP_AUTH=oauth) */
+  hasServerCredentials: boolean;
   skipConnectionTest: boolean;
   httpRequestLogFile?: string | undefined;
   transport: TransportMode;
@@ -78,6 +98,41 @@ function parseUtcpMode(value: string | undefined): UtcpMode {
     throw new Error(`SIMPLIFIER_UTCP_MODE must be one of off, meta, categories, all (got '${value}')`);
   }
   return mode;
+}
+
+function parseAuthMode(value: string | undefined, authToken: string | undefined): McpAuthMode {
+  const mode = (value || (authToken ? 'bearer' : 'none')).toLowerCase();
+  if (mode !== 'none' && mode !== 'bearer' && mode !== 'oauth') {
+    throw new Error(`MCP_AUTH must be none, bearer or oauth (got '${value}')`);
+  }
+  return mode;
+}
+
+function parseLoginMethods(value: string | undefined): OAuthLoginMethod[] {
+  const methods = list(value || 'apitoken,password,token');
+  for (const m of methods) {
+    if (m !== 'apitoken' && m !== 'password' && m !== 'token') {
+      throw new Error(`MCP_OAUTH_LOGIN_METHODS: unknown method '${m}' (allowed: apitoken, password, token)`);
+    }
+  }
+  if (methods.length === 0) throw new Error('MCP_OAUTH_LOGIN_METHODS must not be empty');
+  return methods as OAuthLoginMethod[];
+}
+
+function parsePublicUrl(value: string | undefined): string | undefined {
+  if (!value) return undefined;
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    throw new Error('MCP_PUBLIC_URL must be a valid URL');
+  }
+  const local = ['localhost', '127.0.0.1'].includes(url.hostname);
+  if (url.protocol !== 'https:' && !local) {
+    throw new Error('MCP_PUBLIC_URL must use https (http is only allowed for localhost)');
+  }
+  if (url.search || url.hash) throw new Error('MCP_PUBLIC_URL must not contain a query or fragment');
+  return url.href.replace(/\/+$/, '');
 }
 
 function parseTransport(value: string | undefined): TransportMode {
@@ -113,7 +168,20 @@ export function validateConfig(): Config {
     username && password,
   ].filter(Boolean).length;
 
-  if (authMethodCount === 0) {
+  const transport = parseTransport(process.env.MCP_TRANSPORT);
+  const httpAuthToken = process.env.MCP_HTTP_AUTH_TOKEN || undefined;
+  const mcpAuth = parseAuthMode(process.env.MCP_AUTH, httpAuthToken);
+  const publicUrl = parsePublicUrl(process.env.MCP_PUBLIC_URL);
+  if (mcpAuth === 'oauth') {
+    if (transport !== 'http') throw new Error('MCP_AUTH=oauth requires MCP_TRANSPORT=http');
+    if (!publicUrl) throw new Error('MCP_AUTH=oauth requires MCP_PUBLIC_URL (the public https URL of this server)');
+  }
+  if (mcpAuth === 'bearer' && !httpAuthToken) {
+    throw new Error('MCP_AUTH=bearer requires MCP_HTTP_AUTH_TOKEN');
+  }
+
+  // With OAuth every user logs in with their own Simplifier credentials; server credentials are optional
+  if (authMethodCount === 0 && mcpAuth !== 'oauth') {
     throw new Error('Either variable SIMPLIFIER_TOKEN with an actual token, SIMPLIFIER_APITOKEN with a personal access token, SIMPLIFIER_CREDENTIALS_FILE pointing to a valid credentials file or SIMPLIFIER_USERNAME and SIMPLIFIER_PASSWORD must be set!');
   }
 
@@ -128,14 +196,23 @@ export function validateConfig(): Config {
     credentialsFile: process.env.SIMPLIFIER_CREDENTIALS_FILE,
     username,
     password,
+    hasServerCredentials: authMethodCount > 0,
     skipConnectionTest: process.env.SIMPLIFIER_SKIP_CONNECTION_TEST ? process.env.SIMPLIFIER_SKIP_CONNECTION_TEST !== "false" : false,
     httpRequestLogFile: process.env.HTTP_REQUEST_LOG_FILE,
-    transport: parseTransport(process.env.MCP_TRANSPORT),
+    transport,
     http: {
       host: process.env.MCP_HTTP_HOST || '127.0.0.1',
       port: Number(process.env.MCP_HTTP_PORT || 3000),
-      authToken: process.env.MCP_HTTP_AUTH_TOKEN || undefined,
+      auth: mcpAuth,
+      authToken: httpAuthToken,
+      publicUrl,
+      trustProxy: bool(process.env.MCP_TRUST_PROXY),
       stateful: bool(process.env.MCP_HTTP_STATEFUL),
+      oauth: {
+        accessTokenTtl: Number(process.env.MCP_OAUTH_ACCESS_TOKEN_TTL || 3600),
+        refreshTokenTtl: Number(process.env.MCP_OAUTH_REFRESH_TOKEN_TTL || 30 * 24 * 3600),
+        loginMethods: parseLoginMethods(process.env.MCP_OAUTH_LOGIN_METHODS),
+      },
     },
     utcp: {
       mode: parseUtcpMode(process.env.SIMPLIFIER_UTCP_MODE),

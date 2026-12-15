@@ -25,9 +25,17 @@ export function fullConfig(utcp: Partial<UtcpConfig> = {}): Config {
   return {
     simplifierBaseUrl: "https://sf.test",
     apiToken: "test-pat-secret",
+    hasServerCredentials: true,
     skipConnectionTest: true,
     transport: "stdio",
-    http: { host: "127.0.0.1", port: 3000, stateful: false },
+    http: {
+      host: "127.0.0.1",
+      port: 3000,
+      auth: "none",
+      trustProxy: false,
+      stateful: false,
+      oauth: { accessTokenTtl: 3600, refreshTokenTtl: 86400, loginMethods: ["apitoken", "password", "token"] },
+    },
     utcp: utcpConfig(utcp),
   };
 }

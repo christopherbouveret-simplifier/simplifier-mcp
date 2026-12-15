@@ -1,113 +1,187 @@
-import http from "node:http";
+import type http from "node:http";
 import { randomUUID, timingSafeEqual } from "node:crypto";
+import express, { type NextFunction, type Request, type RequestHandler, type Response } from "express";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import { getOAuthProtectedResourceMetadataUrl, mcpAuthRouter } from "@modelcontextprotocol/sdk/server/auth/router.js";
+import { requireBearerAuth } from "@modelcontextprotocol/sdk/server/auth/middleware/bearerAuth.js";
 import { isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
-import type { HttpTransportConfig } from "./config.js";
+import type { Config } from "./config.js";
 import { SimplifierClient } from "./client/simplifier-client.js";
 import { SimplifierMCPServer } from "./server.js";
+import { SimplifierOAuthProvider } from "./auth/oauth-provider.js";
+import { createSimplifierLoginVerifier, credentialsStillValid } from "./auth/simplifier-login.js";
 
-const MAX_BODY_BYTES = 10 * 1024 * 1024;
+const LOGIN_WINDOW_MS = 15 * 60_000;
+const LOGIN_MAX_PER_IP = 30;
 
-function isAuthorized(req: http.IncomingMessage, token: string | undefined): boolean {
-  if (!token) return true;
-  const given = Buffer.from((req.headers.authorization ?? "").replace(/^Bearer\s+/i, ""));
+function rpcError(res: Response, status: number, message: string, code = -32000): void {
+  res.status(status).json({ jsonrpc: "2.0", error: { code, message }, id: null });
+}
+
+function staticBearer(token: string): RequestHandler {
   const expected = Buffer.from(token);
-  return given.length === expected.length && timingSafeEqual(given, expected);
+  return (req, res, next) => {
+    const given = Buffer.from((req.headers.authorization ?? "").replace(/^Bearer\s+/i, ""));
+    if (given.length === expected.length && timingSafeEqual(given, expected)) return next();
+    res.set("WWW-Authenticate", "Bearer").status(401).json({ error: "unauthorized" });
+  };
 }
 
-async function readJson(req: http.IncomingMessage): Promise<unknown> {
-  const chunks: Buffer[] = [];
-  let size = 0;
-  for await (const chunk of req) {
-    size += (chunk as Buffer).length;
-    if (size > MAX_BODY_BYTES) throw new Error("Request body too large");
-    chunks.push(chunk as Buffer);
-  }
-  const raw = Buffer.concat(chunks).toString("utf8");
-  return raw ? JSON.parse(raw) : undefined;
+/** Very small fixed-window limiter for the login form (per client IP). */
+function loginRateLimit(): RequestHandler {
+  const hits = new Map<string, { count: number; resetAt: number }>();
+  return (req, res, next) => {
+    const key = req.ip ?? "unknown";
+    const t = Date.now();
+    const entry = hits.get(key);
+    if (!entry || entry.resetAt < t) {
+      if (hits.size > 10_000) hits.clear();
+      hits.set(key, { count: 1, resetAt: t + LOGIN_WINDOW_MS });
+      return next();
+    }
+    entry.count += 1;
+    if (entry.count > LOGIN_MAX_PER_IP) {
+      res.status(429).type("text/plain").send("Too many sign-in attempts. Please wait a few minutes.");
+      return;
+    }
+    next();
+  };
 }
 
-function sendJson(res: http.ServerResponse, status: number, body: unknown): void {
-  res.writeHead(status, { "Content-Type": "application/json" }).end(JSON.stringify(body));
-}
-
-function rpcError(res: http.ServerResponse, status: number, message: string): void {
-  sendJson(res, status, { jsonrpc: "2.0", error: { code: -32000, message }, id: null });
+export interface HttpTransportHandle {
+  server: http.Server;
+  oauth?: SimplifierOAuthProvider | undefined;
 }
 
 /**
  * Serve MCP over Streamable HTTP on /mcp (plus GET /healthz).
  *
- * Stateless by default: every POST gets a fresh MCP server instance; all instances share one
- * SimplifierClient (so a token obtained via credentials file is reused). MCP_HTTP_STATEFUL=true keeps
- * sessions (Mcp-Session-Id) for clients that need server-to-client streams.
+ * Client authentication (MCP_AUTH):
+ * - none: no authentication (only for local use)
+ * - bearer: static token in MCP_HTTP_AUTH_TOKEN
+ * - oauth: OAuth 2.1 authorization server with dynamic client registration; every user signs in with
+ *   their own Simplifier credentials, and all tool calls run with that user's permissions
+ *
+ * Stateless by default: every POST gets a fresh MCP server instance. MCP_HTTP_STATEFUL=true keeps sessions.
  */
-export async function startHttpTransport(cfg: HttpTransportConfig): Promise<http.Server> {
-  const client = new SimplifierClient();
-  const sessions = new Map<string, StreamableHTTPServerTransport>();
+export async function createHttpApp(cfg: Config): Promise<{ app: express.Express; oauth?: SimplifierOAuthProvider | undefined }> {
+  const httpCfg = cfg.http;
+  const app = express();
+  app.disable("x-powered-by");
+  if (httpCfg.trustProxy) app.set("trust proxy", 1);
 
-  if (!cfg.authToken && !["127.0.0.1", "localhost", "::1"].includes(cfg.host)) {
-    console.error("WARNING: the HTTP transport listens on a non-local address without MCP_HTTP_AUTH_TOKEN. "
+  app.get("/healthz", (_req, res) => { res.json({ ok: true, auth: httpCfg.auth }); });
+
+  const sharedClient = cfg.hasServerCredentials ? new SimplifierClient() : undefined;
+  let oauth: SimplifierOAuthProvider | undefined;
+  let authenticate: RequestHandler = (_req, _res, next) => next();
+
+  if (httpCfg.auth === "oauth") {
+    const publicUrl = new URL(httpCfg.publicUrl!);
+    if (publicUrl.pathname !== "/") {
+      throw new Error("MCP_PUBLIC_URL must be an origin without path, e.g. https://mcp.example.com");
+    }
+    const mcpUrl = new URL("/mcp", publicUrl);
+    oauth = new SimplifierOAuthProvider({
+      config: httpCfg.oauth,
+      instanceUrl: cfg.simplifierBaseUrl,
+      resourceUrl: mcpUrl,
+      verifyLogin: createSimplifierLoginVerifier(cfg.simplifierBaseUrl),
+      checkCredentials: credentialsStillValid,
+    });
+    app.use(mcpAuthRouter({
+      provider: oauth,
+      issuerUrl: publicUrl,
+      resourceName: "Simplifier MCP",
+      serviceDocumentationUrl: new URL("https://github.com/simplifier-ag/simplifier-mcp"),
+    }));
+    const provider = oauth;
+    app.post("/oauth/login", loginRateLimit(), express.urlencoded({ extended: false, limit: "20kb" }),
+      (req, res, next) => { provider.handleLogin(req, res).catch(next); });
+    authenticate = requireBearerAuth({ verifier: oauth, resourceMetadataUrl: getOAuthProtectedResourceMetadataUrl(mcpUrl) });
+  } else if (httpCfg.auth === "bearer") {
+    authenticate = staticBearer(httpCfg.authToken!);
+  } else if (!["127.0.0.1", "localhost", "::1"].includes(httpCfg.host)) {
+    console.error("WARNING: the HTTP transport listens on a non-local address without authentication (MCP_AUTH=none). "
       + "Anyone who can reach it acts with the configured Simplifier credentials.");
   }
 
-  const httpServer = http.createServer(async (req, res) => {
-    try {
-      const { pathname } = new URL(req.url ?? "/", "http://localhost");
-      if (pathname === "/healthz") return sendJson(res, 200, { ok: true });
-      if (pathname !== "/mcp") return sendJson(res, 404, { error: "not found" });
-      if (!isAuthorized(req, cfg.authToken)) {
-        res.setHeader("WWW-Authenticate", "Bearer");
-        return sendJson(res, 401, { error: "unauthorized" });
-      }
-
-      if (!cfg.stateful) {
-        if (req.method !== "POST") return rpcError(res, 405, "Method not allowed (stateless mode)");
-        const body = await readJson(req);
-        const server = new SimplifierMCPServer(client);
-        const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
-        res.on("close", () => {
-          void transport.close();
-          void server.close();
-        });
-        await server.connect(transport);
-        await transport.handleRequest(req, res, body);
-        return;
-      }
-
-      const sessionId = req.headers["mcp-session-id"] as string | undefined;
-      if (req.method === "POST") {
-        const body = await readJson(req);
-        let transport = sessionId ? sessions.get(sessionId) : undefined;
-        if (!transport) {
-          if (sessionId || !isInitializeRequest(body)) return rpcError(res, 400, "Bad Request: no valid session");
-          const created: StreamableHTTPServerTransport = new StreamableHTTPServerTransport({
-            sessionIdGenerator: () => randomUUID(),
-            onsessioninitialized: (id: string) => { sessions.set(id, created); },
-          });
-          created.onclose = () => {
-            if (created.sessionId) sessions.delete(created.sessionId);
-          };
-          await new SimplifierMCPServer(client).connect(created);
-          transport = created;
-        }
-        await transport.handleRequest(req, res, body);
-        return;
-      }
-      if (req.method === "GET" || req.method === "DELETE") {
-        const transport = sessionId ? sessions.get(sessionId) : undefined;
-        if (!transport) return sendJson(res, 400, { error: "invalid or missing session id" });
-        await transport.handleRequest(req, res);
-        return;
-      }
-      sendJson(res, 405, { error: "method not allowed" });
-    } catch (error) {
-      console.error("HTTP transport error:", (error as Error).message);
-      if (!res.headersSent) sendJson(res, 500, { jsonrpc: "2.0", error: { code: -32603, message: "Internal server error" }, id: null });
+  /** Simplifier client for the request: the signed-in user's credentials (oauth) or the server credentials. */
+  const clientFor = (req: Request): SimplifierClient => {
+    if (oauth) {
+      const grantId = req.auth?.extra?.grantId as string | undefined;
+      const grant = grantId ? oauth.getGrant(grantId) : undefined;
+      if (!grant) throw new Error("No grant for this access token");
+      return new SimplifierClient(grant.credentials);
     }
+    if (!sharedClient) throw new Error("No Simplifier credentials configured");
+    return sharedClient;
+  };
+  const grantOf = (req: Request) => (req.auth?.extra?.grantId as string | undefined) ?? "";
+
+  const sessions = new Map<string, { transport: StreamableHTTPServerTransport; grantId: string }>();
+  const json = express.json({ limit: "10mb" });
+
+  const handle = (fn: (req: Request, res: Response) => Promise<void>) =>
+    (req: Request, res: Response, next: NextFunction) => { fn(req, res).catch(next); };
+
+  app.post("/mcp", authenticate, json, handle(async (req, res) => {
+    if (!httpCfg.stateful) {
+      const server = new SimplifierMCPServer(clientFor(req));
+      const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
+      res.on("close", () => {
+        void transport.close();
+        void server.close();
+      });
+      await server.connect(transport);
+      await transport.handleRequest(req, res, req.body);
+      return;
+    }
+    const sessionId = req.headers["mcp-session-id"] as string | undefined;
+    const existing = sessionId ? sessions.get(sessionId) : undefined;
+    if (existing) {
+      if (existing.grantId !== grantOf(req)) return rpcError(res, 403, "Session belongs to another login");
+      await existing.transport.handleRequest(req, res, req.body);
+      return;
+    }
+    if (sessionId || !isInitializeRequest(req.body)) return rpcError(res, 400, "Bad Request: no valid session");
+    const grantId = grantOf(req);
+    const transport: StreamableHTTPServerTransport = new StreamableHTTPServerTransport({
+      sessionIdGenerator: () => randomUUID(),
+      onsessioninitialized: (id: string) => { sessions.set(id, { transport, grantId }); },
+    });
+    transport.onclose = () => {
+      if (transport.sessionId) sessions.delete(transport.sessionId);
+    };
+    await new SimplifierMCPServer(clientFor(req)).connect(transport);
+    await transport.handleRequest(req, res, req.body);
+  }));
+
+  const sessionRequest = handle(async (req, res) => {
+    if (!httpCfg.stateful) return rpcError(res, 405, "Method not allowed (stateless mode)");
+    const sessionId = req.headers["mcp-session-id"] as string | undefined;
+    const session = sessionId ? sessions.get(sessionId) : undefined;
+    if (!session) return rpcError(res, 400, "Invalid or missing session id");
+    if (session.grantId !== grantOf(req)) return rpcError(res, 403, "Session belongs to another login");
+    await session.transport.handleRequest(req, res);
+  });
+  app.get("/mcp", authenticate, sessionRequest);
+  app.delete("/mcp", authenticate, sessionRequest);
+
+  app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+    console.error("HTTP transport error:", (err as Error)?.message ?? err);
+    if (!res.headersSent) rpcError(res, 500, "Internal server error", -32603);
   });
 
-  await new Promise<void>(resolve => httpServer.listen(cfg.port, cfg.host, resolve));
-  console.error(`Simplifier MCP server listening on http://${cfg.host}:${cfg.port}/mcp (${cfg.stateful ? "stateful" : "stateless"})`);
-  return httpServer;
+  return { app, oauth };
+}
+
+export async function startHttpTransport(cfg: Config): Promise<HttpTransportHandle> {
+  const { app, oauth } = await createHttpApp(cfg);
+  const server = await new Promise<http.Server>(resolve => {
+    const s = app.listen(cfg.http.port, cfg.http.host, () => resolve(s));
+  });
+  console.error(`Simplifier MCP server listening on http://${cfg.http.host}:${cfg.http.port}/mcp `
+    + `(${cfg.http.stateful ? "stateful" : "stateless"}, auth: ${cfg.http.auth}${cfg.http.publicUrl ? `, public URL ${cfg.http.publicUrl}` : ""})`);
+  return { server, oauth };
 }

@@ -140,7 +140,7 @@ export async function runUtcpTool(
   manual: UtcpManual,
   cfg: Config,
 ): Promise<CallToolResult> {
-  const secrets = configSecrets(cfg);
+  const secrets = [...configSecrets(cfg), ...(client.getSecrets?.() ?? [])];
   try {
     const decision = checkGuard(tool, confirmed, cfg.utcp);
     if (!decision.allowed) {

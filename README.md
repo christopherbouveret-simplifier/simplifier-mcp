@@ -135,13 +135,53 @@ To update the bundled manifest: `SIMPLIFIER_BASE_URL=https://<instance> pnpm run
 By default the server speaks MCP over stdio. To serve it over HTTP instead (e.g. in a container):
 
 ```
-MCP_TRANSPORT=http MCP_HTTP_HOST=0.0.0.0 MCP_HTTP_PORT=3000 MCP_HTTP_AUTH_TOKEN=<random secret> npx @simplifierag/simplifier-mcp@latest
+MCP_TRANSPORT=http MCP_HTTP_HOST=0.0.0.0 MCP_HTTP_PORT=3000 ... npx @simplifierag/simplifier-mcp@latest
 ```
 
 * `POST /mcp`: Streamable HTTP endpoint (stateless; `MCP_HTTP_STATEFUL=true` keeps sessions)
 * `GET /healthz`: health check
-* Clients must send `Authorization: Bearer <MCP_HTTP_AUTH_TOKEN>`. **Always set it when listening on a
-  non-local address**: everyone who can reach the endpoint acts with the configured Simplifier credentials.
+
+`MCP_AUTH` controls how MCP clients authenticate:
+
+| `MCP_AUTH` | Simplifier credentials | Use when |
+|---|---|---|
+| `oauth` | **each user signs in with their own** Simplifier account | Shared/hosted deployments (claude.ai, teams) |
+| `bearer` | server-wide (`SIMPLIFIER_APITOKEN` etc.); clients send `Authorization: Bearer <MCP_HTTP_AUTH_TOKEN>` | Single user, scripts |
+| `none` | server-wide; no client authentication | Local use only (default without `MCP_HTTP_AUTH_TOKEN`) |
+
+#### OAuth with dynamic client registration
+
+With `MCP_AUTH=oauth` the server is an OAuth 2.1 authorization server for MCP clients
+(authorization server and protected resource metadata, dynamic client registration, PKCE, refresh token rotation, revocation).
+Clients like Claude (claude.ai and Claude Code), OpenCode, Cursor or VS Code only need the URL `https://<host>/mcp`;
+they register themselves and open a sign-in page where the user logs in to **the configured Simplifier instance**:
+
+* **Personal access token**: works for every user type, including single sign-on users (recommended)
+* **Username & password**: local accounts; exchanged for a Simplifier token, the password is not stored
+* **Simplifier token**: from the Simplifier UI (Alt+Shift+T); expires with the Simplifier session
+
+All tool calls then run with that user's permissions. MCP clients only receive opaque tokens; the Simplifier
+credential stays on the server. All OAuth state is kept in memory: after a restart clients register again and users sign in again.
+
+```
+SIMPLIFIER_BASE_URL=https://myinstance.simplifier.io
+MCP_TRANSPORT=http
+MCP_HTTP_HOST=0.0.0.0
+MCP_AUTH=oauth
+MCP_PUBLIC_URL=https://simplifier-mcp.example.com   # public https origin of this server
+MCP_TRUST_PROXY=true                                # behind a reverse proxy / load balancer
+```
+
+No `SIMPLIFIER_APITOKEN`/`SIMPLIFIER_TOKEN`/... is needed in this mode.
+
+| Variable | Default | Description |
+|---|---|---|
+| `MCP_AUTH` | `bearer` if `MCP_HTTP_AUTH_TOKEN` is set, else `none` | `none`, `bearer` or `oauth` |
+| `MCP_PUBLIC_URL` | | Public origin of the server (https; http only for localhost). Required for `oauth` |
+| `MCP_TRUST_PROXY` | `false` | Trust `X-Forwarded-*` headers (client IPs for rate limiting) |
+| `MCP_OAUTH_LOGIN_METHODS` | `apitoken,password,token` | Sign-in options offered on the login page |
+| `MCP_OAUTH_ACCESS_TOKEN_TTL` | `3600` | Access token lifetime in seconds |
+| `MCP_OAUTH_REFRESH_TOKEN_TTL` | `2592000` | Refresh token lifetime in seconds (on refresh the Simplifier credential is re-checked) |
 
 ### Add the MCP to claude code ...
 
