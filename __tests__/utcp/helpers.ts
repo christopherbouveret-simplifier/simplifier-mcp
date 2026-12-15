@@ -9,6 +9,7 @@ export function utcpConfig(overrides: Partial<UtcpConfig> = {}): UtcpConfig {
     refreshOnStart: false,
     allowWrites: false,
     readOnly: false,
+    categories: [],
     includeTags: [],
     excludeTags: [],
     excludeTools: [],

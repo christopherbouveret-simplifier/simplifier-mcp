@@ -2,11 +2,11 @@ import dotenv from 'dotenv';
 
 dotenv.config();
 
-export type UtcpMode = 'off' | 'meta' | 'all';
+export type UtcpMode = 'off' | 'meta' | 'categories' | 'all';
 export type TransportMode = 'stdio' | 'http';
 
 export interface UtcpConfig {
-  /** off: no UTCP tools; meta: utcp-search/-describe/-call; all: one tool per manifest entry */
+  /** off: no UTCP tools; meta: utcp-categories/-search/-describe/-call; categories: meta + one tool per category; all: meta + one tool per manifest entry */
   mode: UtcpMode;
   /** Local manifest cache; defaults to the bundled manifest/utcp.json */
   manifestPath?: string | undefined;
@@ -16,6 +16,8 @@ export interface UtcpConfig {
   allowWrites: boolean;
   /** Write tools are rejected (meta) or not registered (all) */
   readOnly: boolean;
+  /** Only manifest tools in these categories (see src/utcp/categories.ts) */
+  categories: string[];
   /** Only manifest tools having any of these tags */
   includeTags: string[];
   /** Drop manifest tools having any of these tags */
@@ -72,8 +74,8 @@ function list(value: string | undefined): string[] {
 
 function parseUtcpMode(value: string | undefined): UtcpMode {
   const mode = (value || 'meta').toLowerCase();
-  if (mode !== 'off' && mode !== 'meta' && mode !== 'all') {
-    throw new Error(`SIMPLIFIER_UTCP_MODE must be one of off, meta, all (got '${value}')`);
+  if (mode !== 'off' && mode !== 'meta' && mode !== 'categories' && mode !== 'all') {
+    throw new Error(`SIMPLIFIER_UTCP_MODE must be one of off, meta, categories, all (got '${value}')`);
   }
   return mode;
 }
@@ -141,6 +143,7 @@ export function validateConfig(): Config {
       refreshOnStart: bool(process.env.SIMPLIFIER_UTCP_REFRESH),
       allowWrites: bool(process.env.SIMPLIFIER_UTCP_ALLOW_WRITES),
       readOnly: bool(process.env.SIMPLIFIER_UTCP_READONLY),
+      categories: list(process.env.SIMPLIFIER_UTCP_CATEGORIES),
       includeTags: list(process.env.SIMPLIFIER_UTCP_TAGS),
       excludeTags: list(process.env.SIMPLIFIER_UTCP_EXCLUDE_TAGS),
       excludeTools: list(process.env.SIMPLIFIER_UTCP_EXCLUDE),

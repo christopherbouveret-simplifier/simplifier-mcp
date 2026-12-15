@@ -12,7 +12,8 @@ import { NATIVE_EQUIVALENTS } from "../../src/utcp/duplicates";
 import { checkGuard, isWriteTool } from "../../src/utcp/guard";
 import { filterTools, searchTools, validateManual, type UtcpManual } from "../../src/utcp/manifest";
 import { jsonSchemaToZodShape } from "../../src/utcp/schema";
-import { mcpToolNameFor, registerUtcpTools, setUtcpState } from "../../src/utcp/tools";
+import { categoryToolName, endpointToolNames, META_TOOL_NAMES, registerUtcpTools, setUtcpState } from "../../src/utcp/tools";
+import { CATEGORIES, categoryOf, FALLBACK_CATEGORY } from "../../src/utcp/categories";
 import { bundledManual, fullConfig, jsonResponse, utcpConfig } from "./helpers";
 import { z } from "zod";
 
@@ -73,29 +74,35 @@ describe("UTCP layer", () => {
       expect(server.tool).not.toHaveBeenCalled();
     });
 
-    it("registers three meta tools in mode meta", () => {
+    it("registers four meta tools in mode meta", () => {
       register({ mode: "meta" });
-      expect(server.tool.mock.calls.map(c => c[0])).toEqual(["utcp-search", "utcp-describe", "utcp-call"]);
+      expect(server.tool.mock.calls.map(c => c[0])).toEqual([...META_TOOL_NAMES]);
     });
 
     it("registers one tool per manifest entry in mode all, skipping native duplicates", () => {
       register({ mode: "all" });
       const names = server.tool.mock.calls.map(c => c[0]);
-      const expected = manual.tools.filter(t => !NATIVE_EQUIVALENTS[t.name]).length + 3;
+      const expected = manual.tools.filter(t => !NATIVE_EQUIVALENTS[t.name]).length + META_TOOL_NAMES.length;
       expect(names).toHaveLength(expected);
       expect(new Set(names).size).toBe(names.length);
-      expect(names).toContain("utcp-user-list");
-      expect(names).not.toContain("utcp-connector-list");
+      expect(names).toContain("utcp-users-list");
+      expect(names).toContain("utcp-transport-export-trigger");
+      expect(names).toContain("utcp-business-objects-bo-copy");
+      expect(names).toContain("utcp-monitoring-log-list");
+      expect(names).toContain("utcp-monitoring-monitoring-log-list");
+      expect(names.some(n => n.endsWith("connector-list"))).toBe(false);
+      for (const n of names) expect(n).toMatch(new RegExp(`^utcp-(${["categories", "search", "describe", "call", ...CATEGORIES.map(c => c.id)].join("|")})`));
       const native = nativeToolNames();
       expect(names.filter(n => native.has(n))).toEqual([]);
     });
 
     it("hides write tools in read-only mode and honours tag filters", () => {
       register({ mode: "all", readOnly: true, includeTags: ["users"] });
-      const names = server.tool.mock.calls.map(c => c[0]).filter(n => !["utcp-search", "utcp-describe", "utcp-call"].includes(n));
+      const names = server.tool.mock.calls.map(c => c[0]).filter(n => !(META_TOOL_NAMES as readonly string[]).includes(n));
       expect(names.length).toBeGreaterThan(0);
       for (const name of names) {
-        const t = manual.tools.find(m => mcpToolNameFor(m.name) === name)!;
+        const names = endpointToolNames(manual.tools);
+        const t = manual.tools.find(m => names.get(m.name) === name)!;
         expect(t.tags).toContain("users");
         expect(isWriteTool(t)).toBe(false);
       }
@@ -104,8 +111,8 @@ describe("UTCP layer", () => {
     it("adds a confirm parameter to write tools only", () => {
       register({ mode: "all" });
       const shapeOf = (name: string) => server.tool.mock.calls.find(c => c[0] === name)![2];
-      expect(shapeOf("utcp-user-delete")).toHaveProperty("confirm");
-      expect(shapeOf("utcp-user-list")).not.toHaveProperty("confirm");
+      expect(shapeOf("utcp-users-delete")).toHaveProperty("confirm");
+      expect(shapeOf("utcp-users-list")).not.toHaveProperty("confirm");
     });
   });
 
@@ -160,6 +167,104 @@ describe("UTCP layer", () => {
     });
   });
 
+  describe("categories", () => {
+    it("assigns every manifest tool to a known category, all categories are used", () => {
+      const ids = new Set(CATEGORIES.map(c => c.id));
+      const counts: Record<string, number> = {};
+      for (const tl of manual.tools) {
+        const c = categoryOf(tl);
+        expect(ids.has(c)).toBe(true);
+        counts[c] = (counts[c] ?? 0) + 1;
+      }
+      for (const c of CATEGORIES) expect([c.id, (counts[c.id] ?? 0) > 0]).toEqual([c.id, true]);
+    });
+
+    it("maps representative tools to the expected categories", () => {
+      const cat = (name: string) => categoryOf(manual.tools.find(t => t.name === name)!);
+      expect(cat("transport_export_trigger")).toBe("transport");
+      expect(cat("execute_business_object")).toBe("business-objects");
+      expect(cat("job_create")).toBe("business-objects");
+      expect(cat("ai_app_deploy")).toBe("ai-apps");
+      expect(cat("application_list")).toBe("applications");
+      expect(cat("render_template")).toBe("applications");
+      expect(cat("project_role_assignment_set")).toBe("roles");
+      expect(cat("group_list")).toBe("users");
+      expect(cat("api_token_create")).toBe("authentication");
+      expect(cat("login_method_list")).toBe("authentication");
+      expect(cat("dbschema_deploy")).toBe("data-model");
+      expect(cat("artifact_search")).toBe(FALLBACK_CATEGORY);
+      expect(categoryOf({ name: "something_new", tags: ["unknown"] })).toBe(FALLBACK_CATEGORY);
+    });
+
+    it("filters by SIMPLIFIER_UTCP_CATEGORIES and rejects unknown categories", () => {
+      const tools = filterTools(manual.tools, utcpConfig({ categories: ["transport", "projects"] }));
+      expect(new Set(tools.map(categoryOf))).toEqual(new Set(["transport", "projects"]));
+      expect(() => filterTools(manual.tools, utcpConfig({ categories: ["nope"] }))).toThrow(/Unknown SIMPLIFIER_UTCP_CATEGORIES: nope/);
+    });
+
+    it("utcp-categories lists categories with counts and native tools", async () => {
+      register();
+      const body = JSON.parse((await handler("utcp-categories")({})).content[0].text);
+      const connectors = body.categories.find((c: any) => c.id === "connectors");
+      expect(connectors.endpoints).toBe(30);
+      expect(connectors.nativeTools).toContain("connector-list");
+      expect(body.categories.reduce((n: number, c: any) => n + c.endpoints, 0)).toBe(manual.tools.length);
+    });
+
+    it("utcp-search filters by category", async () => {
+      register();
+      const body = JSON.parse((await handler("utcp-search")({ query: "", category: "workflows", limit: 100 })).content[0].text);
+      expect(body.count).toBe(15);
+      expect(body.tools.every((t: any) => t.category === "workflows")).toBe(true);
+    });
+
+    describe("mode categories", () => {
+      it("registers meta tools plus one tool per category without native duplicates", () => {
+        register({ mode: "categories" });
+        const names = server.tool.mock.calls.map(c => c[0]);
+        expect(names.slice(0, 4)).toEqual([...META_TOOL_NAMES]);
+        expect(names.slice(4)).toEqual(CATEGORIES.map(c => categoryToolName(c.id)));
+
+        const connectorTool = server.tool.mock.calls.find(c => c[0] === "utcp-connectors")!;
+        const operations: string[] = connectorTool[2].operation.options;
+        expect(operations).toContain("execute_connector_call");
+        expect(operations).not.toContain("connector_list");
+        expect(connectorTool[1]).toContain("connector-list");
+        expect(connectorTool[2]).toHaveProperty("confirm");
+      });
+
+      it("marks read-only categories and hides write operations in read-only mode", () => {
+        register({ mode: "categories", readOnly: true });
+        const calls = server.tool.mock.calls.filter(c => !(META_TOOL_NAMES as readonly string[]).includes(c[0]));
+        for (const call of calls) {
+          expect(call[3].readOnlyHint).toBe(true);
+          expect(call[2]).not.toHaveProperty("confirm");
+        }
+        const transport = calls.find(c => c[0] === "utcp-transport")!;
+        expect(transport[2].operation.options).not.toContain("transport_import_start");
+      });
+
+      it("executes reads and guards writes", async () => {
+        register({ mode: "categories" });
+        client.rawRequest.mockResolvedValue(jsonResponse({ userData: [] }));
+        const read = await handler("utcp-users")({ operation: "user_list" });
+        expect(read.isError).toBeUndefined();
+        expect(client.rawRequest).toHaveBeenCalledWith("https://sf.test/UserInterface/api/users", expect.anything(), expect.anything());
+
+        const write = await handler("utcp-users")({ operation: "user_delete", arguments: { userId: 3 } });
+        expect(write.isError).toBe(true);
+        expect(write.content[0].text).toContain("NOT executed");
+        expect(client.rawRequest).toHaveBeenCalledTimes(1);
+      });
+
+      it("keeps category tool descriptions compact", () => {
+        register({ mode: "categories" });
+        const size = server.tool.mock.calls.reduce((n, c) => n + String(c[1]).length, 0);
+        expect(size).toBeLessThan(60_000);
+      });
+    });
+  });
+
   describe("guard", () => {
     const t = (name: string) => manual.tools.find(m => m.name === name)!;
 
@@ -189,6 +294,9 @@ describe("UTCP layer", () => {
 
     it("search finds tools by keyword", () => {
       expect(searchTools(manual.tools, "transport export")[0]?.name).toMatch(/transport.*export/);
+      const users = searchTools(manual.tools, "", { category: "users", limit: 100 });
+      expect(users.length).toBeGreaterThan(10);
+      expect(users.every(t => categoryOf(t) === "users")).toBe(true);
     });
 
     it("rejects invalid manuals", () => {

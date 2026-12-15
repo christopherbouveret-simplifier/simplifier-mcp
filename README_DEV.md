@@ -107,8 +107,11 @@ simplifier-mcp/
 Generic access to all endpoints of the instance's UTCP manifest (`manifest/utcp.json`, refreshed with
 `pnpm run utcp:refresh`): manifest loading/filtering (`manifest.ts`), request building and execution through
 `SimplifierClient.rawRequest()` (`executor.ts`), write guard (`guard.ts`), JSON Schema to zod (`schema.ts`),
-tool registration (`tools.ts`) and the list of manifest tools covered by native tools (`duplicates.ts`).
-When adding a native tool for an endpoint that is in the manifest, add it to `duplicates.ts`.
+tool registration per mode (`tools.ts`), the curated categories (`categories.ts`) and the list of manifest
+tools covered by native tools (`duplicates.ts`).
+When adding a native tool for an endpoint that is in the manifest, add it to `duplicates.ts`. When the
+manifest gains tools, check their category (`__tests__/utcp/tools.test.ts` fails if a category becomes empty;
+unknown tools fall back to `platform`).
 
 ### `/src/tools`, `/src/resources`, `/src/prompts`
 The actual implementation of MCP capabilities

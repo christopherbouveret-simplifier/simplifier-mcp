@@ -3,6 +3,7 @@ import path from "node:path";
 import crypto from "node:crypto";
 import type { UtcpConfig } from "../config.js";
 import { packageRoot } from "./package-path.js";
+import { categoryOf, isCategory } from "./categories.js";
 
 export interface HttpCallTemplate {
   call_template_type: "http";
@@ -147,10 +148,15 @@ export async function loadManifest(cfg: UtcpConfig, baseUrl: string): Promise<Ut
   }
 }
 
-/** Apply tag/name filters from the configuration. */
+/** Apply category/tag/name filters from the configuration. */
 export function filterTools(tools: UtcpTool[], cfg: UtcpConfig): UtcpTool[] {
+  const unknown = cfg.categories.filter(c => !isCategory(c));
+  if (unknown.length) {
+    throw new Error(`Unknown SIMPLIFIER_UTCP_CATEGORIES: ${unknown.join(", ")}`);
+  }
   return tools.filter(tool => {
     if (cfg.excludeTools.includes(tool.name)) return false;
+    if (cfg.categories.length && !cfg.categories.includes(categoryOf(tool))) return false;
     if (tool.tags.some(tag => cfg.excludeTags.includes(tag))) return false;
     if (cfg.includeTags.length && !tool.tags.some(tag => cfg.includeTags.includes(tag))) return false;
     return true;
@@ -161,11 +167,19 @@ export function urlPathOf(tool: UtcpTool): string {
   return tool.tool_call_template.url.replace("${SIMPLIFIER_HOST}", "");
 }
 
-/** Ranked keyword search over name, tags and description. */
-export function searchTools(tools: UtcpTool[], query: string, tag?: string, limit = 20): UtcpTool[] {
+export interface SearchOptions {
+  tag?: string | undefined;
+  category?: string | undefined;
+  limit?: number | undefined;
+}
+
+/** Ranked keyword search over name, tags and description; an empty query lists all (filtered) tools. */
+export function searchTools(tools: UtcpTool[], query: string, options: SearchOptions = {}): UtcpTool[] {
+  const { tag, category, limit = 20 } = options;
   const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
   return tools
     .filter(tool => !tag || tool.tags.includes(tag))
+    .filter(tool => !category || categoryOf(tool) === category)
     .map(tool => {
       const name = tool.name.toLowerCase();
       const tags = tool.tags.join(" ").toLowerCase();

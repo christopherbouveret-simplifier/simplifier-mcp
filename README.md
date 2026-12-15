@@ -81,16 +81,33 @@ Every Simplifier instance publishes a [UTCP](https://www.utcp.io) manifest at `/
 describes all of its REST endpoints (about 290 tools). In addition to the hand-written tools above, the
 server uses this manifest to give access to everything else, with the same authentication.
 
-`SIMPLIFIER_UTCP_MODE` controls how it is exposed:
+Every manifest endpoint belongs to exactly one of 15 categories:
 
-| Mode | Tools added | Use when |
-|---|---|---|
-| `meta` (default) | `utcp-search`, `utcp-describe`, `utcp-call` (~3 KB of tool definitions) | Normal use: the agent searches for an endpoint and calls it |
-| `all` | one tool per manifest entry, named `utcp-<name>` (~320 KB, ~80k tokens) | Clients that handle large tool lists well (or with tag filters) |
-| `off` | none | Only the hand-written tools |
+| Category | Endpoints | Category | Endpoints |
+|---|---|---|---|
+| `connectors` | 30 | `roles` | 22 |
+| `business-objects` (incl. jobs) | 22 | `authentication` (tokens, login methods) | 24 |
+| `applications` (incl. templates) | 15 | `workflows` | 15 |
+| `ai-apps` | 28 | `monitoring` | 15 |
+| `business-agents` | 18 | `data-model` (data types, DB Designer) | 15 |
+| `transport` | 23 | `sap-systems` | 8 |
+| `users` (incl. groups) | 18 | `projects` | 5 |
+| | | `platform` (search, settings, plugins, libraries, ...) | 31 |
 
-Manifest entries already covered by a hand-written tool (e.g. `connector_list` → `connector-list`) are
-skipped in `all` mode, and `utcp-search` points to the hand-written tool instead.
+`SIMPLIFIER_UTCP_MODE` controls how the endpoints are exposed:
+
+| Mode | Tools added | Size of tool definitions | Use when |
+|---|---|---|---|
+| `meta` (default) | `utcp-categories`, `utcp-search`, `utcp-describe`, `utcp-call` | ~4 KB | Normal use: the agent browses or searches and calls |
+| `categories` | meta tools + one tool per category, e.g. `utcp-transport`, `utcp-users` (endpoint chosen with `operation`) | ~50 KB | The agent should see the API structure up front |
+| `all` | meta tools + one tool per endpoint, named `utcp-<category>-<name>`, e.g. `utcp-transport-export-trigger` | ~340 KB | Clients that handle large tool lists well (or with category filters) |
+| `off` | none | 0 | Only the hand-written tools |
+
+`SIMPLIFIER_UTCP_CATEGORIES=transport,monitoring` restricts every mode to some categories.
+
+Manifest entries already covered by a hand-written tool (e.g. `connector_list` → `connector-list`) are not
+offered as operations or tools in `categories`/`all` mode; `utcp-search` and the category descriptions point
+to the hand-written tool instead.
 
 **Write guard:** UTCP calls that change data (POST/PUT/PATCH/DELETE, including executing business objects,
 connectors and workflows) are only executed with `confirm: true`. Without it, the planned request is
@@ -98,9 +115,10 @@ returned for review (credentials masked). The hand-written tools are not affecte
 
 | Variable | Default | Description |
 |---|---|---|
-| `SIMPLIFIER_UTCP_MODE` | `meta` | `meta`, `all` or `off` |
+| `SIMPLIFIER_UTCP_MODE` | `meta` | `meta`, `categories`, `all` or `off` |
+| `SIMPLIFIER_UTCP_CATEGORIES` | | Only these categories, e.g. `transport,users` |
 | `SIMPLIFIER_UTCP_ALLOW_WRITES` | `false` | Execute UTCP write calls without `confirm` |
-| `SIMPLIFIER_UTCP_READONLY` | `false` | Reject UTCP write calls (`all`: don't register them) |
+| `SIMPLIFIER_UTCP_READONLY` | `false` | Reject UTCP write calls (`categories`/`all`: don't offer them) |
 | `SIMPLIFIER_UTCP_TAGS` | | Only manifest tools with any of these tags, e.g. `transport,users` |
 | `SIMPLIFIER_UTCP_EXCLUDE_TAGS` | | Drop manifest tools with any of these tags, e.g. `business-agent,ai-app` |
 | `SIMPLIFIER_UTCP_EXCLUDE` | | Drop manifest tools by name |

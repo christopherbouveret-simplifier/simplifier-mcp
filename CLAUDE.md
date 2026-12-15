@@ -52,7 +52,9 @@ Exactly one of the following environment variables must be set:
 
 ### ✅ UTCP layer (`src/utcp/`)
 - Loads the instance's UTCP manifest (bundled `manifest/utcp.json`) and exposes all endpoints
-- `SIMPLIFIER_UTCP_MODE=meta` (default): `utcp-search`, `utcp-describe`, `utcp-call`; `all`: one `utcp-*` tool per entry
+- Every endpoint belongs to one of 15 curated categories (`src/utcp/categories.ts`)
+- `SIMPLIFIER_UTCP_MODE=meta` (default): `utcp-categories`, `utcp-search`, `utcp-describe`, `utcp-call`;
+  `categories`: plus one `utcp-<category>` tool per category; `all`: plus one `utcp-<category>-<name>` tool per endpoint
 - Requests go through `SimplifierClient.rawRequest()` (shared auth, request log, redaction)
 - Write calls need `confirm: true`; manifest entries covered by native tools are listed in `src/utcp/duplicates.ts`
 
