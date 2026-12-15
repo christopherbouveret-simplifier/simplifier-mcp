@@ -131,7 +131,8 @@ export async function createHttpApp(cfg: Config): Promise<{ app: express.Express
   const grantOf = (req: Request) => (req.auth?.extra?.grantId as string | undefined) ?? "";
 
   const sessions = new Map<string, { transport: StreamableHTTPServerTransport; grantId: string }>();
-  const json = express.json({ limit: "10mb" });
+  // Inline uploads travel base64-encoded in the JSON-RPC body (+33 %), plus some headroom
+  const json = express.json({ limit: Math.max(10 * 1024 * 1024, Math.ceil(cfg.utcp.maxUploadBytes * 4 / 3) + 1024 * 1024) });
 
   const handle = (fn: (req: Request, res: Response) => Promise<void>) =>
     (req: Request, res: Response, next: NextFunction) => { fn(req, res).catch(next); };

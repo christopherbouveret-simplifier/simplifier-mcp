@@ -124,8 +124,11 @@ returned for review (credentials masked). The hand-written tools are not affecte
 | `SIMPLIFIER_UTCP_EXCLUDE` | | Drop manifest tools by name |
 | `SIMPLIFIER_UTCP_REFRESH` | `false` | Download the manifest from the instance on startup (falls back to the cached copy) |
 | `SIMPLIFIER_UTCP_MANIFEST_PATH` | bundled `manifest/utcp.json` | Use another manifest file |
-| `SIMPLIFIER_DOWNLOAD_DIR` | `simplifier-downloads` | Where binary downloads (e.g. transport ZIPs) and truncated responses are saved |
-| `SIMPLIFIER_FILE_ROOTS` | working dir + download dir | Directories upload tools may read local files from |
+| `SIMPLIFIER_UTCP_FILE_ACCESS` | `local` (stdio), `inline` (HTTP) | `local`: upload tools take server paths, downloads are saved to disk. `inline`: uploads take `{ "fileName", "contentBase64" }`, downloads are returned as embedded resources, nothing is read from or written to the server's disk |
+| `SIMPLIFIER_UTCP_MAX_UPLOAD_BYTES` | `26214400` | Maximum inline upload size |
+| `SIMPLIFIER_UTCP_MAX_INLINE_DOWNLOAD_BYTES` | `10485760` | Maximum download returned inline |
+| `SIMPLIFIER_DOWNLOAD_DIR` | `simplifier-downloads` | `local` only: where binary downloads (e.g. transport ZIPs) and truncated responses are saved |
+| `SIMPLIFIER_FILE_ROOTS` | working dir + download dir | `local` only: directories upload tools may read local files from |
 | `SIMPLIFIER_UTCP_MAX_RESPONSE_BYTES` | `100000` | Larger responses are truncated (full copy saved to disk) |
 
 To update the bundled manifest: `SIMPLIFIER_BASE_URL=https://<instance> pnpm run utcp:refresh`.
@@ -167,6 +170,10 @@ MCP clients only receive opaque tokens; the Simplifier credential stays on the s
 
 Before any credentials are sent, a chosen instance must be on the allowlist, use https on the default port, resolve
 only to public IP addresses (no internal hosts) and answer like a Simplifier instance (`/client/2.0/version`). All OAuth state is kept in memory: after a restart clients register again and users sign in again.
+
+With the HTTP transport, UTCP file handling defaults to `SIMPLIFIER_UTCP_FILE_ACCESS=inline`: files are passed by content
+and downloads are returned in the tool result, so users can neither read files on the server nor each other's downloads.
+Keep `local` only for single-user deployments.
 
 ```
 SIMPLIFIER_BASE_URL=https://myinstance.simplifier.io

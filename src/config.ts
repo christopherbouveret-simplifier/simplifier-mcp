@@ -3,6 +3,8 @@ import dotenv from 'dotenv';
 dotenv.config();
 
 export type UtcpMode = 'off' | 'meta' | 'categories' | 'all';
+/** local: uploads read server paths, downloads are saved to disk; inline: file content travels in the tool call/result */
+export type FileAccessMode = 'local' | 'inline';
 export type TransportMode = 'stdio' | 'http';
 export type McpAuthMode = 'none' | 'bearer' | 'oauth';
 export type OAuthLoginMethod = 'apitoken' | 'password' | 'token';
@@ -26,7 +28,17 @@ export interface UtcpConfig {
   excludeTags: string[];
   /** Drop individual manifest tools by name */
   excludeTools: string[];
-  /** Directory for binary downloads and truncated responses */
+  /**
+   * How UTCP tools exchange files. `local` (default for stdio): upload tools take server-side paths, downloads
+   * are saved to downloadDir. `inline` (default for HTTP): uploads take base64 content, downloads are returned
+   * as embedded resources, nothing is read from or written to the server's disk.
+   */
+  fileAccess: FileAccessMode;
+  /** Maximum decoded size of an inline upload */
+  maxUploadBytes: number;
+  /** Maximum size of a download returned inline */
+  maxInlineDownloadBytes: number;
+  /** Directory for binary downloads and truncated responses (fileAccess local) */
   downloadDir: string;
   /** Directories upload tools may read local files from */
   fileRoots: string[];
@@ -140,6 +152,14 @@ function parsePublicUrl(value: string | undefined): string | undefined {
   return url.href.replace(/\/+$/, '');
 }
 
+function parseFileAccess(value: string | undefined, transport: TransportMode): FileAccessMode {
+  const mode = (value || (transport === 'http' ? 'inline' : 'local')).toLowerCase();
+  if (mode !== 'local' && mode !== 'inline') {
+    throw new Error(`SIMPLIFIER_UTCP_FILE_ACCESS must be local or inline (got '${value}')`);
+  }
+  return mode;
+}
+
 function parseTransport(value: string | undefined): TransportMode {
   const t = (value || 'stdio').toLowerCase();
   if (t !== 'stdio' && t !== 'http') {
@@ -232,6 +252,9 @@ export function validateConfig(): Config {
       includeTags: list(process.env.SIMPLIFIER_UTCP_TAGS),
       excludeTags: list(process.env.SIMPLIFIER_UTCP_EXCLUDE_TAGS),
       excludeTools: list(process.env.SIMPLIFIER_UTCP_EXCLUDE),
+      fileAccess: parseFileAccess(process.env.SIMPLIFIER_UTCP_FILE_ACCESS, transport),
+      maxUploadBytes: Number(process.env.SIMPLIFIER_UTCP_MAX_UPLOAD_BYTES || 25 * 1024 * 1024),
+      maxInlineDownloadBytes: Number(process.env.SIMPLIFIER_UTCP_MAX_INLINE_DOWNLOAD_BYTES || 10 * 1024 * 1024),
       downloadDir: process.env.SIMPLIFIER_DOWNLOAD_DIR || 'simplifier-downloads',
       fileRoots: list(process.env.SIMPLIFIER_FILE_ROOTS),
       maxResponseBytes: Number(process.env.SIMPLIFIER_UTCP_MAX_RESPONSE_BYTES || 100_000),

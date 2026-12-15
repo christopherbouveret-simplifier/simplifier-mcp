@@ -5,8 +5,23 @@ import type { SimplifierClient } from "../client/simplifier-client.js";
 import { CONFIRM_FIELD } from "./guard.js";
 import type { UtcpManual, UtcpTool } from "./manifest.js";
 
-/** Extra input for multipart tools that have no binary input of their own (file_upload_chunk). */
+/** Extra input for multipart tools without binary input of their own (file_upload_chunk), fileAccess local. */
 export const FILE_PATH_FIELD = "filePath";
+/** Extra input for multipart tools without binary input of their own (file_upload_chunk), fileAccess inline. */
+export const FILE_CONTENT_FIELD = "file";
+
+/** File passed by content (fileAccess inline). */
+export interface InlineFile {
+  fileName: string;
+  contentBase64: string;
+}
+
+/** A file returned by a tool call (fileAccess inline). */
+export interface ReturnedFile {
+  fileName: string;
+  contentType: string;
+  data: Buffer;
+}
 
 /** Tools the server rejects when called with an ApiToken header. */
 const NO_API_TOKEN = new Set(["api_token_create"]);
@@ -23,6 +38,8 @@ export interface ToolResult {
   status: number;
   contentType: string;
   data: unknown;
+  /** Binary download returned inline (fileAccess inline) */
+  file?: ReturnedFile;
 }
 
 export class UtcpHttpError extends Error {
@@ -40,6 +57,37 @@ const toParam = (v: unknown) => (typeof v === "object" ? JSON.stringify(v) : Str
 
 export function isMultipart(tool: UtcpTool): boolean {
   return (tool.tool_call_template.content_type ?? "").startsWith("multipart/");
+}
+
+const BASE64 = /^[A-Za-z0-9+/\r\n]*={0,2}\s*$/;
+
+function safeFileName(name: string): string {
+  const base = path.basename(name.replace(/\\/g, "/")).replace(/[\u0000-\u001f\u007f]/g, "").trim();
+  return base || "upload.bin";
+}
+
+/** Decode a file passed by content; enforces maxUploadBytes. */
+export function decodeInlineFile(value: unknown, field: string, cfg: UtcpConfig): { name: string; data: Buffer } {
+  const file = value as Partial<InlineFile> | null;
+  if (!file || typeof file !== "object" || typeof file.contentBase64 !== "string" || typeof file.fileName !== "string") {
+    if (typeof value === "string") {
+      throw new Error(`'${field}': local file paths are disabled on this server (SIMPLIFIER_UTCP_FILE_ACCESS=inline). `
+        + `Pass { "fileName": "...", "contentBase64": "..." } instead.`);
+    }
+    throw new Error(`'${field}' must be { "fileName": string, "contentBase64": string }`);
+  }
+  if (!BASE64.test(file.contentBase64)) throw new Error(`'${field}.contentBase64' is not valid base64`);
+  if (file.contentBase64.length > Math.ceil(cfg.maxUploadBytes * 4 / 3) + 4) {
+    throw new Error(`'${field}' exceeds the upload limit of ${cfg.maxUploadBytes} bytes (SIMPLIFIER_UTCP_MAX_UPLOAD_BYTES)`);
+  }
+  return { name: safeFileName(file.fileName), data: Buffer.from(file.contentBase64, "base64") };
+}
+
+/** Load an upload according to the file access mode (path for local, content for inline). */
+async function loadUpload(value: unknown, field: string, cfg: UtcpConfig): Promise<{ name: string; data: Buffer }> {
+  if (cfg.fileAccess === "inline") return decodeInlineFile(value, field, cfg);
+  const file = String(value);
+  return { name: path.basename(file), data: await readLocalFile(file, cfg) };
 }
 
 export function binaryInputs(tool: UtcpTool): string[] {
@@ -147,17 +195,27 @@ export async function prepareRequest(
 
   if (isMultipart(tool)) {
     const form = new FormData();
+    const uploaded: string[] = [];
     for (const field of binaryInputs(tool)) {
       if (!present(args, field)) continue;
-      const file = String(args[field]);
-      form.append(field, new Blob([new Uint8Array(await readLocalFile(file, cfg))]), path.basename(file));
+      const file = await loadUpload(args[field], field, cfg);
+      form.append(field, new Blob([new Uint8Array(file.data)]), file.name);
+      uploaded.push(`${field}: ${file.name} (${file.data.length} bytes)`);
       delete args[field];
     }
-    const chunkFile = args[FILE_PATH_FIELD];
+    const chunkPath = args[FILE_PATH_FIELD];
+    const chunkContent = args[FILE_CONTENT_FIELD];
     delete args[FILE_PATH_FIELD];
-    if (typeof chunkFile === "string" && chunkFile) {
+    if (binaryInputs(tool).length === 0) delete args[FILE_CONTENT_FIELD];
+    if (cfg.fileAccess === "inline" && chunkPath !== undefined) {
+      throw new Error(`'${FILE_PATH_FIELD}': local file paths are disabled on this server (SIMPLIFIER_UTCP_FILE_ACCESS=inline). `
+        + `Pass '${FILE_CONTENT_FIELD}': { "fileName": "...", "contentBase64": "..." } instead.`);
+    }
+    const chunkSource = cfg.fileAccess === "inline" ? chunkContent : chunkPath;
+    if (chunkSource !== undefined && chunkSource !== "" && binaryInputs(tool).length === 0) {
       // HTML5 uploader: send bytes start..end as part 'data'; defaults to a single chunk with the whole file
-      const buffer = await readLocalFile(chunkFile, cfg);
+      const file = await loadUpload(chunkSource, cfg.fileAccess === "inline" ? FILE_CONTENT_FIELD : FILE_PATH_FIELD, cfg);
+      const buffer = file.data;
       const start = Number(args.start ?? 0);
       const end = Number(args.end ?? buffer.length - 1);
       args.start ??= start;
@@ -167,13 +225,14 @@ export async function prepareRequest(
       args.num ??= 0;
       args.count ??= 1;
       for (const [key, value] of Object.entries(args)) form.append(key, toParam(value));
-      form.append("data", new Blob([new Uint8Array(buffer.subarray(start, end + 1))]), path.basename(chunkFile));
+      form.append("data", new Blob([new Uint8Array(buffer.subarray(start, end + 1))]), file.name);
+      uploaded.push(`data: ${file.name} (bytes ${start}-${end} of ${buffer.length})`);
     } else {
       for (const [key, value] of Object.entries(args)) form.append(key, toParam(value));
     }
     for (const key of Object.keys(args)) delete args[key];
     body = form;
-    bodyPreview = "[multipart/form-data]";
+    bodyPreview = `[multipart/form-data${uploaded.length ? `; ${uploaded.join(", ")}` : ""}]`;
   } else {
     if (template.body !== undefined) {
       const fill = (node: unknown): unknown => {
@@ -289,7 +348,21 @@ export async function executeUtcpTool(
   const disposition = response.headers.get("content-disposition");
   const attachment = !!disposition && /attachment/i.test(disposition);
   if (!isTextual(contentType) || (attachment && !contentType.includes("json"))) {
-    const savedTo = await saveFile(cfg, tool.name, buffer, contentType, filenameFrom(disposition));
+    const suggested = filenameFrom(disposition);
+    if (cfg.fileAccess === "inline") {
+      if (buffer.length > cfg.maxInlineDownloadBytes) {
+        throw new Error(`The download is ${buffer.length} bytes, above the inline limit of ${cfg.maxInlineDownloadBytes} bytes `
+          + "(SIMPLIFIER_UTCP_MAX_INLINE_DOWNLOAD_BYTES). Download it in the Simplifier UI instead.");
+      }
+      const fileName = safeFileName(suggested ?? `${tool.name}${extensionFor(contentType)}`);
+      return {
+        status: response.status,
+        contentType,
+        data: { fileName, bytes: buffer.length, contentType: contentType || "application/octet-stream", transfer: "inline (embedded resource)" },
+        file: { fileName, contentType: contentType || "application/octet-stream", data: buffer },
+      };
+    }
+    const savedTo = await saveFile(cfg, tool.name, buffer, contentType, suggested);
     return { status: response.status, contentType, data: { savedTo, bytes: buffer.length, contentType } };
   }
   const text = buffer.toString("utf8");
@@ -307,11 +380,14 @@ export function redact(text: string, secrets: string[]): string {
   return secrets.reduce((out, secret) => out.split(secret).join("***"), text);
 }
 
-/** Serialize a result, truncating large payloads (full copy is saved to disk). */
+/** Serialize a result, truncating large payloads (fileAccess local: full copy is saved to disk). */
 export async function formatResult(tool: UtcpTool, result: ToolResult, cfg: UtcpConfig, secrets: string[]): Promise<string> {
   const text = redact(typeof result.data === "string" ? result.data : JSON.stringify(result.data, null, 2), secrets);
   const size = Buffer.byteLength(text);
   if (size <= cfg.maxResponseBytes) return text;
+  if (cfg.fileAccess === "inline") {
+    return `${text.slice(0, cfg.maxResponseBytes)}\n\n[TRUNCATED: response is ${size} bytes, limit SIMPLIFIER_UTCP_MAX_RESPONSE_BYTES=${cfg.maxResponseBytes}. Narrow the request (filters, paging) to see the rest.]`;
+  }
   const file = await saveFile(cfg, tool.name, Buffer.from(text), "application/json");
   return `${text.slice(0, cfg.maxResponseBytes)}\n\n[TRUNCATED: response is ${size} bytes, limit SIMPLIFIER_UTCP_MAX_RESPONSE_BYTES=${cfg.maxResponseBytes}. Full response saved to ${file}]`;
 }

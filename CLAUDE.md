@@ -57,6 +57,8 @@ Exactly one of the following environment variables must be set:
   `categories`: plus one `utcp-<category>` tool per category; `all`: plus one `utcp-<category>-<name>` tool per endpoint
 - Requests go through `SimplifierClient.rawRequest()` (shared auth, request log, redaction)
 - Write calls need `confirm: true`; manifest entries covered by native tools are listed in `src/utcp/duplicates.ts`
+- `SIMPLIFIER_UTCP_FILE_ACCESS`: `local` (stdio: server paths, downloads on disk) or `inline` (HTTP default: base64 uploads,
+  downloads as embedded resources, no server file access)
 
 ### ✅ Transports
 - stdio (default) and Streamable HTTP (`MCP_TRANSPORT=http`, `src/http-transport.ts`, Express)

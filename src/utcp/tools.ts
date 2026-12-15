@@ -11,6 +11,7 @@ import {
   binaryInputs,
   describeRequest,
   executeUtcpTool,
+  FILE_CONTENT_FIELD,
   FILE_PATH_FIELD,
   formatResult,
   isMultipart,
@@ -19,7 +20,7 @@ import {
   UtcpHttpError,
 } from "./executor.js";
 import { fetchManual, filterTools, loadManifest, searchTools, urlPathOf, type UtcpManual, type UtcpTool } from "./manifest.js";
-import { jsonSchemaToZodShape } from "./schema.js";
+import { inlineFileSchema, jsonSchemaToZodShape } from "./schema.js";
 
 /** Manifest state shared by all MCP server instances (one per HTTP request in stateless mode). */
 export interface UtcpState {
@@ -188,7 +189,22 @@ export async function runUtcpTool(
       return text(decision.reason + preview, true);
     }
     const result = await executeUtcpTool(tool, args, client, manual, cfg.utcp, `${trackingToolPrefix}utcp:${tool.name}`);
-    return text(await formatResult(tool, result, cfg.utcp, secrets));
+    const summaryText = await formatResult(tool, result, cfg.utcp, secrets);
+    if (!result.file) return text(summaryText);
+    // fileAccess inline: return the download as embedded resource instead of writing it to the server's disk
+    return {
+      content: [
+        { type: "text", text: summaryText },
+        {
+          type: "resource",
+          resource: {
+            uri: `simplifier-file:///${encodeURIComponent(tool.name)}/${encodeURIComponent(result.file.fileName)}`,
+            mimeType: result.file.contentType,
+            blob: result.file.data.toString("base64"),
+          },
+        },
+      ],
+    };
   } catch (error) {
     if (error instanceof UtcpHttpError) {
       return text(redact(`Simplifier returned HTTP ${error.status} for ${tool.name}: ${error.detail}`, secrets) + hintFor(error.status, client), true);
@@ -215,6 +231,20 @@ export function groupByCategory(tools: Iterable<UtcpTool>, cfg: Config): Categor
     const nativeTools = [...new Set(inCategory.map(t => NATIVE_EQUIVALENTS[t.name]).filter((n): n is string => !!n))].sort();
     return { category, tools: inCategory, operations, nativeTools };
   }).filter(group => group.tools.length > 0);
+}
+
+/** How to pass files to a multipart tool in the current file access mode. */
+function fileInputNote(tool: UtcpTool, cfg: Config): string {
+  const fields = binaryInputs(tool);
+  if (cfg.utcp.fileAccess === "inline") {
+    const target = fields.length ? fields.map(f => `"${f}"`).join(", ") : `"${FILE_CONTENT_FIELD}"`;
+    return `Pass ${target} as { "fileName": "...", "contentBase64": "..." } (max ${cfg.utcp.maxUploadBytes} bytes). `
+      + "Local file paths are not accepted on this server."
+      + (fields.length ? "" : " Chunk offsets default to a single chunk with the whole file.");
+  }
+  return fields.length
+    ? `Pass ${fields.map(f => `"${f}"`).join(", ")} as a local file path.`
+    : `Pass "${FILE_PATH_FIELD}" (local path); offsets default to a single chunk.`;
 }
 
 /**
@@ -295,9 +325,7 @@ Returns the full description, category, input schema, output schema, examples an
         ...(preferred ? { preferNativeTool: preferred } : {}),
         description: tool.description,
         inputSchema: tool.inputs,
-        ...(isMultipart(tool) && binaryInputs(tool).length === 0
-          ? { note: `Pass "${FILE_PATH_FIELD}" (local path) with the arguments; offsets default to a single chunk.` }
-          : {}),
+        ...(isMultipart(tool) ? { fileInput: fileInputNote(tool, cfg) } : {}),
         outputSchema: tool.outputs,
         examples: tool.examples ?? [],
       }, null, 2));
@@ -309,7 +337,9 @@ Returns the full description, category, input schema, output schema, examples an
 Executes a tool from the UTCP manifest (find it with utcp-search, check inputs with utcp-describe).
 Authentication is handled by the server. Write operations (POST/PUT/PATCH/DELETE, including executing
 business objects, connectors and workflows) are only executed with \`confirm: true\`; without it the
-planned request is returned for review. Binary downloads are saved to disk and the path is returned.`,
+planned request is returned for review. ${cfg.utcp.fileAccess === "inline"
+    ? "Files are passed as { fileName, contentBase64 } and binary downloads are returned as embedded resources (see utcp-describe)."
+    : "Upload tools take local file paths; binary downloads are saved to disk and the path is returned."}`,
     {
       name: z.string().describe("Manifest tool name, e.g. user_list"),
       arguments: z.record(z.any()).optional().describe("Tool arguments according to its input schema"),
@@ -380,9 +410,13 @@ function registerEndpointTools(server: McpServer, client: SimplifierClient, cfg:
       const write = isWriteTool(tool);
       const name = names.get(tool.name)!;
 
-      const shape: ZodRawShape = jsonSchemaToZodShape(tool.inputs);
+      const shape: ZodRawShape = jsonSchemaToZodShape(tool.inputs, 0, { fileAccess: cfg.utcp.fileAccess });
       if (isMultipart(tool) && binaryInputs(tool).length === 0) {
-        shape[FILE_PATH_FIELD] = z.string().optional().describe("Local file path whose bytes are sent as part 'data' (single chunk if offsets are omitted)");
+        if (cfg.utcp.fileAccess === "inline") {
+          shape[FILE_CONTENT_FIELD] = inlineFileSchema("sent as part 'data'; single chunk if offsets are omitted").optional();
+        } else {
+          shape[FILE_PATH_FIELD] = z.string().optional().describe("Local file path whose bytes are sent as part 'data' (single chunk if offsets are omitted)");
+        }
         for (const key of ["session", "start", "end", "dataSize", "num", "count"]) {
           const field = shape[key];
           if (field && !field.isOptional()) shape[key] = field.optional();

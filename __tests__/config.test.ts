@@ -233,6 +233,20 @@ describe('Configuration', () => {
       expect(validateConfig().http.auth).toBe('none');
     });
 
+    it('defaults file access to inline for http and local for stdio', () => {
+      delete process.env.SIMPLIFIER_UTCP_FILE_ACCESS;
+      process.env.MCP_TRANSPORT = 'http';
+      expect(validateConfig().utcp.fileAccess).toBe('inline');
+      process.env.MCP_TRANSPORT = 'stdio';
+      expect(validateConfig().utcp.fileAccess).toBe('local');
+      process.env.SIMPLIFIER_UTCP_FILE_ACCESS = 'inline';
+      expect(validateConfig().utcp.fileAccess).toBe('inline');
+      process.env.SIMPLIFIER_UTCP_FILE_ACCESS = 'disk';
+      expect(() => validateConfig()).toThrow(/SIMPLIFIER_UTCP_FILE_ACCESS/);
+      delete process.env.SIMPLIFIER_UTCP_FILE_ACCESS;
+      delete process.env.MCP_TRANSPORT;
+    });
+
     it('rejects invalid utcp mode and transport', () => {
       process.env.SIMPLIFIER_UTCP_MODE = 'everything';
       expect(() => validateConfig()).toThrow(/SIMPLIFIER_UTCP_MODE/);

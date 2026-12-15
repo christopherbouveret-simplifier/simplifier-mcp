@@ -170,6 +170,60 @@ describe("UTCP executor", () => {
     });
   });
 
+  describe("fileAccess inline (HTTP deployments)", () => {
+    const inline = (overrides = {}) => utcpConfig({ fileAccess: "inline", ...overrides });
+    const content = Buffer.from("PK\u0003\u0004zip-bytes");
+
+    it("uploads file content passed as base64 and never reads the server disk", async () => {
+      const request = await prepareRequest(tool("file_upload_chunk"),
+        { file: { fileName: "../../etc/transport.zip", contentBase64: content.toString("base64") } }, BASE, manual, inline());
+      const form = request.body as FormData;
+      const data = form.get("data") as File;
+      expect(Buffer.from(await data.arrayBuffer())).toEqual(content);
+      expect(data.name).toBe("transport.zip");
+      expect(form.get("dataSize")).toBe(String(content.length));
+      expect(form.get("file")).toBeNull();
+      expect(String(request.bodyPreview)).toContain("transport.zip");
+
+      const agent = await prepareRequest(tool("business_agent_knowledge_file_upload"),
+        { id: "a1", file: { fileName: "kb.pdf", contentBase64: content.toString("base64") } }, BASE, manual, inline());
+      expect(((agent.body as FormData).get("file") as File).name).toBe("kb.pdf");
+    });
+
+    it("rejects local paths, invalid content and oversized uploads", async () => {
+      await expect(prepareRequest(tool("file_upload_chunk"), { filePath: "/etc/passwd" }, BASE, manual, inline()))
+        .rejects.toThrow(/local file paths are disabled/);
+      await expect(prepareRequest(tool("business_agent_knowledge_file_upload"), { id: "a1", file: "/app/package.json" }, BASE, manual, inline()))
+        .rejects.toThrow(/local file paths are disabled/);
+      await expect(prepareRequest(tool("file_upload_chunk"), { file: { fileName: "x", contentBase64: "%%%" } }, BASE, manual, inline()))
+        .rejects.toThrow(/not valid base64/);
+      await expect(prepareRequest(tool("file_upload_chunk"), { file: { fileName: "x", contentBase64: Buffer.alloc(2000).toString("base64") } }, BASE, manual, inline({ maxUploadBytes: 1000 })))
+        .rejects.toThrow(/exceeds the upload limit/);
+    });
+
+    it("returns downloads inline without writing to disk and enforces the inline limit", async () => {
+      const dir = path.join(os.tmpdir(), `utcp-inline-${Date.now()}`);
+      const zip = () => new Response(new Uint8Array([80, 75, 3, 4]), { status: 200, headers: { "content-type": "application/zip", "content-disposition": 'attachment; filename="app.zip"' } });
+      const c = { getBaseUrl: () => BASE, getAuthMode: () => "apiToken", rawRequest: jest.fn().mockResolvedValue(zip()) };
+      const result = await executeUtcpTool(tool("download_app"), { appName: "A" }, c as any, manual, inline({ downloadDir: dir }));
+      expect(result.file?.fileName).toBe("app.zip");
+      expect(result.file?.data).toEqual(Buffer.from([80, 75, 3, 4]));
+      expect((result.data as any).savedTo).toBeUndefined();
+      expect(fs.existsSync(dir)).toBe(false);
+
+      c.rawRequest.mockResolvedValue(zip());
+      await expect(executeUtcpTool(tool("download_app"), { appName: "A" }, c as any, manual, inline({ maxInlineDownloadBytes: 2 })))
+        .rejects.toThrow(/above the inline limit/);
+    });
+
+    it("truncates without saving a copy", async () => {
+      const dir = path.join(os.tmpdir(), `utcp-inline-trunc-${Date.now()}`);
+      const out = await formatResult(tool("user_list"), { status: 200, contentType: "application/json", data: { pad: "x".repeat(500) } }, inline({ maxResponseBytes: 50, downloadDir: dir }), []);
+      expect(out).toContain("Narrow the request");
+      expect(fs.existsSync(dir)).toBe(false);
+    });
+  });
+
   it("truncates large results and redacts secrets", async () => {
     const cfg = utcpConfig({ maxResponseBytes: 50 });
     const text = await formatResult(tool("user_list"), { status: 200, contentType: "application/json", data: { token: "secret-value", pad: "x".repeat(200) } }, cfg, ["secret-value"]);

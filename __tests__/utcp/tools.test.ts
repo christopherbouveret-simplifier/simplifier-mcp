@@ -265,6 +265,37 @@ describe("UTCP layer", () => {
     });
   });
 
+  describe("file access", () => {
+    it("mode all uses content-based file inputs with fileAccess inline", () => {
+      register({ mode: "all", fileAccess: "inline" });
+      const names = endpointToolNames(manual.tools);
+      const shapeOf = (manifestName: string) => server.tool.mock.calls.find(c => c[0] === names.get(manifestName))![2];
+      const upload = shapeOf("file_upload_chunk");
+      expect(upload).toHaveProperty("file");
+      expect(upload).not.toHaveProperty("filePath");
+      expect(() => z.object(upload).parse({ file: { fileName: "a.zip", contentBase64: "AA==" } })).not.toThrow();
+      expect(() => z.object(shapeOf("business_agent_knowledge_file_upload")).parse({ id: "x", file: "/etc/passwd" })).toThrow();
+    });
+
+    it("utcp-describe explains how to pass files in the current mode", async () => {
+      register({ fileAccess: "inline" });
+      const inlineBody = JSON.parse((await handler("utcp-describe")({ name: "file_upload_chunk" })).content[0].text);
+      expect(inlineBody.fileInput).toMatch(/contentBase64/);
+      expect(inlineBody.fileInput).toMatch(/not accepted/);
+    });
+
+    it("utcp-call returns downloads as embedded resources with fileAccess inline", async () => {
+      register({ fileAccess: "inline" });
+      client.rawRequest.mockResolvedValue(new Response(new Uint8Array([1, 2, 3]), { status: 200, headers: { "content-type": "application/zip", "content-disposition": 'attachment; filename="t.zip"' } }));
+      const result = await handler("utcp-call")({ name: "transport_export_download", arguments: { processId: "p1" } });
+      expect(result.isError).toBeUndefined();
+      expect(result.content[1].type).toBe("resource");
+      expect(result.content[1].resource.mimeType).toBe("application/zip");
+      expect(Buffer.from(result.content[1].resource.blob, "base64")).toEqual(Buffer.from([1, 2, 3]));
+      expect(result.content[1].resource.uri).toBe("simplifier-file:///transport_export_download/t.zip");
+    });
+  });
+
   describe("guard", () => {
     const t = (name: string) => manual.tools.find(m => m.name === name)!;
 
