@@ -32,7 +32,7 @@ function setup(overrides: { verifyLogin?: LoginVerifier; checkCredentials?: (c: 
     throw new LoginError("The personal access token was rejected.");
   });
   const provider = new SimplifierOAuthProvider({
-    config: { accessTokenTtl: overrides.ttl ?? 3600, refreshTokenTtl: 86400, loginMethods: ["apitoken", "password", "token"], allowedInstances: overrides.allowed ?? ["*.simplifier.io"] },
+    config: { accessTokenTtl: overrides.ttl ?? 3600, refreshTokenTtl: 86400, loginMethods: ["apitoken", "password", "token"], allowedInstances: overrides.allowed ?? ["*.simplifier.io"], scopes: ["openid", "offline_access", "mcp"] },
     defaultInstance: "https://sf.test",
     resourceUrl: RESOURCE,
     verifyLogin,
@@ -76,6 +76,14 @@ describe("SimplifierOAuthProvider", () => {
     expect(isAllowedRedirectUri("data:text/html,x")).toBe(false);
     expect(isAllowedRedirectUri("https://x.test/cb#frag")).toBe(false);
     await expect(Promise.resolve().then(() => register(provider, "http://evil.test/cb"))).rejects.toThrow(/Unsupported redirect_uris/);
+  });
+
+  it("grants the supported scopes at registration in addition to the requested ones", async () => {
+    provider = setup();
+    const plain = await register(provider);
+    expect(plain.scope).toBe("openid offline_access mcp");
+    const custom = await provider.clientsStore.registerClient!({ client_id: "c2", redirect_uris: ["https://x.test/cb"], scope: "custom openid" } as any);
+    expect(custom.scope).toBe("custom openid offline_access mcp");
   });
 
   it("renders an escaped login page with all methods and security headers", async () => {

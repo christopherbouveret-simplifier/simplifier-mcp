@@ -59,6 +59,12 @@ export interface OAuthConfig {
    * SIMPLIFIER_BASE_URL is always allowed. Empty list: only SIMPLIFIER_BASE_URL.
    */
   allowedInstances: string[];
+  /**
+   * Scopes advertised (scopes_supported) and granted to every registered client. Scopes do not restrict
+   * anything: permissions come from the user's Simplifier login. Needed because many clients request
+   * e.g. `openid` without registering it.
+   */
+  scopes: string[];
 }
 
 export interface HttpTransportConfig {
@@ -240,6 +246,7 @@ export function validateConfig(): Config {
         allowedInstances: process.env.MCP_OAUTH_ALLOWED_INSTANCES === undefined
           ? ['*.simplifier.io', '*.simplifier.cloud']
           : list(process.env.MCP_OAUTH_ALLOWED_INSTANCES),
+        scopes: (process.env.MCP_OAUTH_SCOPES ?? 'openid profile email offline_access mcp').split(/[\s,]+/).filter(Boolean),
       },
     },
     utcp: {

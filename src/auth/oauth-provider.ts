@@ -144,6 +144,10 @@ export class SimplifierOAuthProvider implements OAuthServerProvider {
         if (!full.redirect_uris?.length || bad.length) {
           throw new InvalidClientMetadataError(`Unsupported redirect_uris: ${bad.join(", ") || "(none)"}. Use https, http://localhost or a private-use scheme.`);
         }
+        // Grant the supported scopes in addition to the requested ones: the SDK rejects /authorize requests for
+        // scopes the client did not register, and many clients request e.g. `openid` without registering it.
+        const requested = (full.scope ?? "").split(/\s+/).filter(Boolean);
+        full.scope = [...new Set([...requested, ...this.options.config.scopes])].join(" ") || undefined;
         if (this.clients.size >= MAX_CLIENTS) {
           const oldest = this.clients.keys().next().value;
           if (oldest) this.clients.delete(oldest);

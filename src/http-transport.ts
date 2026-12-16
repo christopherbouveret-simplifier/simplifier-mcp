@@ -100,6 +100,7 @@ export async function createHttpApp(cfg: Config): Promise<{ app: express.Express
       provider: oauth,
       issuerUrl: publicUrl,
       resourceName: "Simplifier MCP",
+      ...(httpCfg.oauth.scopes.length ? { scopesSupported: httpCfg.oauth.scopes } : {}),
       serviceDocumentationUrl: new URL("https://github.com/simplifier-ag/simplifier-mcp"),
     }));
     const provider = oauth;

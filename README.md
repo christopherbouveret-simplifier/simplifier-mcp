@@ -193,6 +193,7 @@ No `SIMPLIFIER_APITOKEN`/`SIMPLIFIER_TOKEN`/... is needed in this mode.
 | `MCP_TRUST_PROXY` | `false` | Trust `X-Forwarded-*` headers (client IPs for rate limiting) |
 | `MCP_OAUTH_LOGIN_METHODS` | `apitoken,password,token` | Sign-in options offered on the login page |
 | `MCP_OAUTH_ALLOWED_INSTANCES` | `*.simplifier.io,*.simplifier.cloud` | Instances users may choose (host names, `*.` = any sub-domain). Empty: only `SIMPLIFIER_BASE_URL`, no instance field |
+| `MCP_OAUTH_SCOPES` | `openid profile email offline_access mcp` | Scopes advertised in the metadata and granted to every registered client (many clients request e.g. `openid` without registering it). Scopes do not restrict anything; permissions come from the Simplifier login |
 | `MCP_OAUTH_ACCESS_TOKEN_TTL` | `3600` | Access token lifetime in seconds |
 | `MCP_OAUTH_REFRESH_TOKEN_TTL` | `2592000` | Refresh token lifetime in seconds (on refresh the Simplifier credential is re-checked) |
 
